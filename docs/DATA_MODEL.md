@@ -36,6 +36,17 @@ Foreign keys cascade when an image or concept is deleted. One image can have any
 
 New imports receive a deterministic split derived from the first eight hexadecimal characters of their SHA-256 hash: 80% TRAIN, 10% VALIDATION and 10% TEST by bucket. Users can change an individual image's split in the dataset list. The assignment survives restarts and the v1-to-v2 migration places existing records in TRAIN. Exact duplicate content is rejected during import, preventing the same file from entering multiple splits.
 
+## Dataset backup format (implemented)
+
+The user can export a ZIP archive through Android's document picker. The archive contains:
+- `manifest.json`, with format identifier `ImageLearnDataset` and `formatVersion: 1`.
+- `images/`, containing the original image bytes (not thumbnails or re-encoded copies).
+- Image IDs, original display names, MIME types, dimensions, sizes, SHA-256 hashes, import timestamps and split assignments.
+- Concept IDs, names and creation timestamps.
+- Per-image label references, including concept IDs/names, source, review status and creation timestamps.
+
+Export streams image data instead of loading complete files into memory and verifies each image's SHA-256 against the database before completing the archive. If a source URI is unavailable or its content no longer matches the recorded hash, the export reports failure rather than presenting a partial archive as a valid backup. Android content URIs are deliberately not exported because they are device/provider-specific.
+
 ## Planned entities
 
 - concept_aliases: alternative terms and locale.
