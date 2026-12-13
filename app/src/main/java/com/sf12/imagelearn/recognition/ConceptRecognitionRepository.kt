@@ -7,22 +7,111 @@ import android.net.Uri
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.sf12.imagelearn.data.ImageAssetWithLabels
+import com.sf12.imagelearn.data.ImageEmbedding
+import com.sf12.imagelearn.data.ImageLearnDao
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 data class ConceptMatch(val concept: String, val similarity: Float)
+data class ImageSearchMatch(val image: ImageAssetWithLabels, val similarityPercent: Int)
+data class IndexProgress(val completed: Int, val total: Int)
 
 class ConceptRecognitionRepository(context: Context) {
     private val app = context.applicationContext
     private val modelDir = File(app.filesDir, "models/mobileclip2-s0")
     private val revision = "9971c65"
     private val baseUrl = "https://huggingface.co/AX1Y2JP/MobileCLIP2-S0-ONNX/resolve/$revision"
+    private val env: OrtEnvironment by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { OrtEnvironment.getEnvironment() }
+    private val sessionOptions by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OrtSession.SessionOptions().apply { setIntraOpNumThreads(2); setInterOpNumThreads(1) }
+    }
+    private val visionSession: OrtSession by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ensureModelFiles()
+        env.createSession(File(modelDir, "vision_model_fp16.onnx").absolutePath, sessionOptions)
+    }
+    private val textSession: OrtSession by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ensureModelFiles()
+        env.createSession(File(modelDir, "text_model_int8.onnx").absolutePath, sessionOptions)
+    }
+    private val tokenizer: ClipBpeTokenizer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ensureModelFiles()
+        ClipBpeTokenizer(File(modelDir, "vocab.json").readText(), File(modelDir, "merges.txt").readText())
+    }
+    private val textEmbeddingCache = HashMap<String, FloatArray>()
+    private val indexSemaphore = Semaphore(2)
+
+    suspend fun indexMissingImages(
+        dao: ImageLearnDao,
+        images: List<ImageAssetWithLabels>,
+        onProgress: (IndexProgress) -> Unit = {}
+    ) = withContext(Dispatchers.IO) {
+        ensureModelFiles()
+        // Initialise once; the sessions are retained for the lifetime of this repository.
+        visionSession
+        textSession
+        val missing = images.filter { image ->
+            val cached = dao.getImageEmbedding(image.image.id)
+            cached == null || cached.sourceSha256 != image.image.sha256 || cached.modelRevision != revision
+        }
+        val completed = AtomicInteger(0)
+        coroutineScope {
+            missing.map { item ->
+                async(Dispatchers.IO) {
+                    indexSemaphore.withPermit {
+                        val bitmap = app.contentResolver.openInputStream(Uri.parse(item.image.contentUri))
+                            ?.use { BitmapFactory.decodeStream(it) }
+                            ?: error("Could not open ${item.image.displayName}")
+                        val vector = try { encodeImage(bitmap) } finally { bitmap.recycle() }
+                        dao.saveImageEmbedding(
+                            ImageEmbedding(
+                                imageId = item.image.id,
+                                sourceSha256 = item.image.sha256,
+                                vector = vector.toByteArray(),
+                                dimensions = vector.size,
+                                modelRevision = revision,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    onProgress(IndexProgress(completed.incrementAndGet(), missing.size))
+                }
+            }.awaitAll()
+        }
+    }
+
+    suspend fun searchGallery(
+        query: String,
+        dao: ImageLearnDao,
+        images: List<ImageAssetWithLabels>,
+        onProgress: (IndexProgress) -> Unit = {}
+    ): List<ImageSearchMatch> = withContext(Dispatchers.IO) {
+        require(query.isNotBlank()) { "Enter something to search for." }
+        indexMissingImages(dao, images, onProgress)
+        val queryVector = encodeText(query.trim())
+        val embeddings = dao.getAllImageEmbeddings().associateBy { it.imageId }
+        images.mapNotNull { item ->
+            val cached = embeddings[item.image.id] ?: return@mapNotNull null
+            if (cached.sourceSha256 != item.image.sha256 || cached.modelRevision != revision) return@mapNotNull null
+            val vector = cached.vector.toFloatArray(cached.dimensions)
+            ImageSearchMatch(item, (cosine(queryVector, vector).coerceIn(-1f, 1f).plus(1f) * 50f).toInt())
+        }.sortedByDescending { it.similarityPercent }
+    }
 
     suspend fun recognise(uri: Uri, concepts: List<String>): List<ConceptMatch> = withContext(Dispatchers.IO) {
         val names = concepts.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
@@ -30,15 +119,60 @@ class ConceptRecognitionRepository(context: Context) {
         ensureModelFiles()
         val bitmap = app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             ?: error("The selected image could not be opened.")
-        try { runModel(bitmap, names) } finally { bitmap.recycle() }
+        try {
+            val imageVector = encodeImage(bitmap)
+            val vectors = encodeTexts(names)
+            names.mapIndexed { index, name -> ConceptMatch(name, cosine(imageVector, vectors[index])) }
+                .sortedByDescending { it.similarity }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun encodeImage(bitmap: Bitmap): FloatArray {
+        val tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(preprocess(bitmap)), longArrayOf(1, 3, 256, 256))
+        try {
+            val result = visionSession.run(mapOf("pixel_values" to tensor))
+            try { return firstVector(result[0].value) } finally { result.close() }
+        } finally { tensor.close() }
+    }
+
+    private fun encodeText(text: String): FloatArray = synchronized(textEmbeddingCache) {
+        textEmbeddingCache[text.lowercase()]?.copyOf() ?: encodeTexts(listOf(text)).single().also {
+            textEmbeddingCache[text.lowercase()] = it.copyOf()
+        }
+    }
+
+    private fun encodeTexts(texts: List<String>): List<FloatArray> {
+        val tokenData = LongArray(texts.size * 77)
+        texts.forEachIndexed { index, value ->
+            tokenizer.encode("a photo of $value").copyInto(tokenData, index * 77, 0, 77)
+        }
+        val tensor = OnnxTensor.createTensor(env, LongBuffer.wrap(tokenData), longArrayOf(texts.size.toLong(), 77))
+        try {
+            val result = textSession.run(mapOf("input_ids" to tensor))
+            try { return matrix(result[0].value) } finally { result.close() }
+        } finally { tensor.close() }
+    }
+
+    private fun firstVector(value: Any): FloatArray = when (value) {
+        is Array<*> -> value.firstOrNull() as? FloatArray ?: error("Image encoder returned an unexpected embedding.")
+        is FloatArray -> value
+        else -> error("Unexpected image embedding output.")
+    }
+
+    private fun matrix(value: Any): List<FloatArray> = when (value) {
+        is Array<*> -> value.map { it as? FloatArray ?: error("Unexpected text embedding format.") }
+        is FloatArray -> listOf(value)
+        else -> error("Unexpected text embedding output.")
     }
 
     private fun ensureModelFiles() {
-        if (!modelDir.exists()) modelDir.mkdirs()
-        downloadIfMissing("vision_model_fp16.onnx", "$baseUrl/onnx/vision_model_fp16.onnx")
-        downloadIfMissing("text_model_int8.onnx", "$baseUrl/onnx/text_model_int8.onnx")
-        downloadIfMissing("vocab.json", "$baseUrl/vocab.json")
-        downloadIfMissing("merges.txt", "$baseUrl/merges.txt")
+        synchronized(modelDir) {
+            if (!modelDir.exists()) modelDir.mkdirs()
+            downloadIfMissing("vision_model_fp16.onnx", "$baseUrl/onnx/vision_model_fp16.onnx")
+            downloadIfMissing("text_model_int8.onnx", "$baseUrl/onnx/text_model_int8.onnx")
+            downloadIfMissing("vocab.json", "$baseUrl/vocab.json")
+            downloadIfMissing("merges.txt", "$baseUrl/merges.txt")
+        }
     }
 
     private fun downloadIfMissing(name: String, url: String) {
@@ -64,56 +198,8 @@ class ConceptRecognitionRepository(context: Context) {
         }
     }
 
-    private fun runModel(bitmap: Bitmap, concepts: List<String>): List<ConceptMatch> {
-        val tokenizer = ClipBpeTokenizer(File(modelDir, "vocab.json").readText(), File(modelDir, "merges.txt").readText())
-        val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
-        val vision = env.createSession(File(modelDir, "vision_model_fp16.onnx").absolutePath, options)
-        val text = env.createSession(File(modelDir, "text_model_int8.onnx").absolutePath, options)
-        try {
-            val imageTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(preprocess(bitmap)), longArrayOf(1, 3, 256, 256))
-            val tokenData = LongArray(concepts.size * 77)
-            concepts.forEachIndexed { index, name ->
-                tokenizer.encode("a photo of $name").copyInto(tokenData, index * 77, 0, 77)
-            }
-            val textTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(tokenData), longArrayOf(concepts.size.toLong(), 77))
-            try {
-                val imageResult = vision.run(mapOf("pixel_values" to imageTensor))
-                val textResult = text.run(mapOf("input_ids" to textTensor))
-                try {
-                    val imageVector = firstVector(imageResult[0].value)
-                    val textVectors = matrix(textResult[0].value)
-                    return concepts.mapIndexed { index, name -> ConceptMatch(name, cosine(imageVector, textVectors[index])) }
-                        .sortedByDescending { it.similarity }
-                } finally {
-                    imageResult.close()
-                    textResult.close()
-                }
-            } finally {
-                imageTensor.close()
-                textTensor.close()
-            }
-        } finally {
-            vision.close()
-            text.close()
-            options.close()
-        }
-    }
-
-    private fun firstVector(value: Any): FloatArray = when (value) {
-        is Array<*> -> value.firstOrNull() as? FloatArray ?: error("Image encoder returned an unexpected embedding.")
-        is FloatArray -> value
-        else -> error("Unexpected image embedding output.")
-    }
-
-    private fun matrix(value: Any): List<FloatArray> = when (value) {
-        is Array<*> -> value.map { it as? FloatArray ?: error("Unexpected text embedding format.") }
-        is FloatArray -> listOf(value)
-        else -> error("Unexpected text embedding output.")
-    }
-
     private fun cosine(a: FloatArray, b: FloatArray): Float {
-        require(a.size == b.size) { "Image and concept embeddings have different dimensions." }
+        require(a.size == b.size) { "Image and text embedding dimensions differ." }
         var dot = 0.0; var aa = 0.0; var bb = 0.0
         for (i in a.indices) { dot += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i] }
         return (dot / (sqrt(aa) * sqrt(bb))).toFloat()
@@ -136,5 +222,17 @@ class ConceptRecognitionRepository(context: Context) {
             output[plane * 2 + i] = (p and 255) / 255f
         }
         return output
+    }
+
+    private fun FloatArray.toByteArray(): ByteArray {
+        val buffer = ByteBuffer.allocate(size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        forEach { buffer.putFloat(it) }
+        return buffer.array()
+    }
+
+    private fun ByteArray.toFloatArray(count: Int): FloatArray {
+        require(size == count * 4) { "Cached embedding is damaged." }
+        val buffer = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+        return FloatArray(count) { buffer.float }
     }
 }
