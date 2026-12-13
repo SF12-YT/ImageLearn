@@ -54,7 +54,7 @@ data class ImageAssetWithLabels(
     val labels: List<Concept>
 )
 
-@Entity(tableName = "image_embeddings")
+@Entity(tableName = "image_embeddings", indices = [Index("sourceSha256")])
 data class ImageEmbedding(
     @PrimaryKey val imageId: String,
     val sourceSha256: String,
@@ -98,6 +98,18 @@ interface ImageLearnDao {
 
     @Query("SELECT * FROM image_assets WHERE sha256 = :sha256 LIMIT 1")
     suspend fun findImageByHash(sha256: String): ImageAsset?
+
+    @Query("SELECT * FROM image_embeddings WHERE imageId = :imageId LIMIT 1")
+    suspend fun getImageEmbedding(imageId: String): ImageEmbedding?
+
+    @Query("SELECT * FROM image_embeddings")
+    suspend fun getAllImageEmbeddings(): List<ImageEmbedding>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveImageEmbedding(embedding: ImageEmbedding)
+
+    @Query("DELETE FROM image_embeddings WHERE imageId = :imageId")
+    suspend fun deleteImageEmbedding(imageId: String)
 
     @Query("SELECT * FROM image_assets WHERE id = :imageId LIMIT 1")
     suspend fun findImageById(imageId: String): ImageAsset?
