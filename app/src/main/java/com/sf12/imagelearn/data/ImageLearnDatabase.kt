@@ -17,7 +17,7 @@ data class ImageAsset(
     val height: Int?,
     val sizeBytes: Long?,
     val importedAt: Long,
-    val datasetSplit: String = "TRAIN"
+    @ColumnInfo(defaultValue = "'TRAIN'") val datasetSplit: String = "TRAIN"
 )
 
 @Entity(tableName = "concepts", indices = [Index(value = ["name"], unique = true)])
