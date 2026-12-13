@@ -65,8 +65,9 @@ class ConceptRecognitionRepository(context: Context) {
         // Initialise once; the sessions are retained for the lifetime of this repository.
         visionSession
         textSession
+        val cachedById = dao.getAllImageEmbeddings().associateBy { it.imageId }
         val missing = images.filter { image ->
-            val cached = dao.getImageEmbedding(image.image.id)
+            val cached = cachedById[image.image.id]
             cached == null || cached.sourceSha256 != image.image.sha256 || cached.modelRevision != revision
         }
         val completed = AtomicInteger(0)
