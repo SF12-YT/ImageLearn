@@ -82,7 +82,7 @@ interface ImageLearnDao {
     }
 }
 
-@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 1, exportSchema = false)
+@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 1, exportSchema = true)
 abstract class ImageLearnDatabase : RoomDatabase() {
     abstract fun dao(): ImageLearnDao
 
