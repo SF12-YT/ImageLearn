@@ -14,7 +14,8 @@ data class ImageAsset(
     val width: Int?,
     val height: Int?,
     val sizeBytes: Long?,
-    val importedAt: Long
+    val importedAt: Long,
+    val datasetSplit: String = "TRAIN"
 )
 
 @Entity(tableName = "concepts", indices = [Index(value = ["name"], unique = true)])
@@ -69,6 +70,9 @@ interface ImageLearnDao {
     @Insert
     suspend fun insertImage(image: ImageAsset)
 
+    @Query("UPDATE image_assets SET datasetSplit = :split WHERE id = :imageId")
+    suspend fun updateDatasetSplit(imageId: String, split: String)
+
     @Query("UPDATE image_assets SET contentUri = :contentUri WHERE id = :imageId")
     suspend fun updateContentUri(imageId: String, contentUri: String)
 
@@ -88,18 +92,24 @@ interface ImageLearnDao {
     }
 }
 
-@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 1, exportSchema = true)
+@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 2, exportSchema = true)
 abstract class ImageLearnDatabase : RoomDatabase() {
     abstract fun dao(): ImageLearnDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE image_assets ADD COLUMN datasetSplit TEXT NOT NULL DEFAULT 'TRAIN'")
+            }
+        }
+
         @Volatile private var instance: ImageLearnDatabase? = null
         fun get(context: Context): ImageLearnDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 ImageLearnDatabase::class.java,
                 "imagelearn.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }
