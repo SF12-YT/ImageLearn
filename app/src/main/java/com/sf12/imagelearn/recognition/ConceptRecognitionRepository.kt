@@ -7,6 +7,8 @@ import android.net.Uri
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.sf12.imagelearn.data.Concept
+import com.sf12.imagelearn.data.ConceptFeedback
 import com.sf12.imagelearn.data.ImageAssetWithLabels
 import com.sf12.imagelearn.data.ImageEmbedding
 import com.sf12.imagelearn.data.ImageLearnDao
@@ -28,6 +30,23 @@ import kotlin.math.sqrt
 data class ConceptMatch(val concept: String, val similarity: Float)
 data class ImageSearchMatch(val image: ImageAssetWithLabels, val similarityPercent: Int)
 data class IndexProgress(val completed: Int, val total: Int)
+
+data class ConceptEvaluationResult(
+    val concept: String,
+    val validationPositive: Int,
+    val validationNegative: Int,
+    val testPositive: Int,
+    val testNegative: Int,
+    val threshold: Float?,
+    val truePositive: Int = 0,
+    val falsePositive: Int = 0,
+    val falseNegative: Int = 0,
+    val trueNegative: Int = 0,
+    val precision: Float? = null,
+    val recall: Float? = null,
+    val f1: Float? = null,
+    val message: String? = null
+)
 
 class ConceptRecognitionRepository(context: Context) {
     private val app = context.applicationContext
@@ -136,6 +155,163 @@ class ConceptRecognitionRepository(context: Context) {
             if (page.size < SEARCH_PAGE_SIZE) break
         }
         bestMatches.sortedByDescending { it.similarityPercent }
+    }
+
+    /**
+     * Evaluates the frozen MobileCLIP2 text/image similarity baseline.
+     * Thresholds are selected only from explicitly annotated VALIDATION pairs;
+     * the reported metrics use only explicitly annotated TEST pairs.
+     * Unmarked image/concept pairs are deliberately excluded.
+     */
+    suspend fun evaluateConcepts(
+        dao: ImageLearnDao,
+        images: List<ImageAssetWithLabels>,
+        concepts: List<Concept>,
+        feedback: List<ConceptFeedback>,
+        onProgress: (IndexProgress) -> Unit = {}
+    ): List<ConceptEvaluationResult> = withContext(Dispatchers.IO) {
+        if (concepts.isEmpty()) return@withContext emptyList()
+
+        val feedbackByConcept = feedback.groupBy { it.conceptId }
+        val annotationsByConcept = concepts.associate { concept ->
+            val annotations = LinkedHashMap<String, Boolean>()
+            feedbackByConcept[concept.id].orEmpty().forEach { annotation ->
+                annotations[annotation.imageId] = annotation.isPositive
+            }
+            // Older confirmed labels predate explicit feedback. Preserve them as positives.
+            images.forEach { item ->
+                if (item.labels.any { it.id == concept.id } && !annotations.containsKey(item.image.id)) {
+                    annotations[item.image.id] = true
+                }
+            }
+            concept.id to annotations
+        }
+
+        val allImagesById = images.associateBy { it.image.id }
+        val annotatedImageIds = annotationsByConcept.values.flatMap { it.keys }.toSet()
+        val annotatedImages = images.filter {
+            it.image.id in annotatedImageIds && it.image.datasetSplit in setOf("VALIDATION", "TEST")
+        }
+        if (annotatedImages.isEmpty()) {
+            return@withContext concepts.map { concept ->
+                ConceptEvaluationResult(
+                    concept, 0, 0, 0, 0, null,
+                    message = "No annotated Validation or Test examples yet."
+                )
+            }
+        }
+
+        indexMissingImages(dao, annotatedImages, onProgress)
+        val vectorsByImageId = HashMap<String, FloatArray>(annotatedImages.size)
+        annotatedImages.forEach { item ->
+            val embedding = dao.getImageEmbedding(item.image.id) ?: return@forEach
+            if (embedding.sourceSha256 == item.image.sha256 && embedding.modelRevision == revision) {
+                vectorsByImageId[item.image.id] = embedding.vector.toFloatArray(embedding.dimensions)
+            }
+        }
+
+        concepts.map { concept ->
+            val annotated = annotationsByConcept[concept.id].orEmpty()
+            val samples = annotated.mapNotNull { (imageId, isPositive) ->
+                val item = allImagesById[imageId] ?: return@mapNotNull null
+                if (item.image.datasetSplit !in setOf("VALIDATION", "TEST")) return@mapNotNull null
+                val vector = vectorsByImageId[imageId] ?: return@mapNotNull null
+                EvaluationSample(item.image.datasetSplit, isPositive, vector)
+            }
+            val validation = samples.filter { it.split == "VALIDATION" }
+            val test = samples.filter { it.split == "TEST" }
+            val validationPositive = validation.count { it.isPositive }
+            val validationNegative = validation.size - validationPositive
+            val testPositive = test.count { it.isPositive }
+            val testNegative = test.size - testPositive
+
+            if (validationPositive == 0 || validationNegative == 0 || testPositive == 0 || testNegative == 0) {
+                return@map ConceptEvaluationResult(
+                    concept = concept.name,
+                    validationPositive = validationPositive,
+                    validationNegative = validationNegative,
+                    testPositive = testPositive,
+                    testNegative = testNegative,
+                    threshold = null,
+                    message = "Add explicit Present and Not present examples to both Validation and Test."
+                )
+            }
+
+            val textVector = encodeText(concept.name)
+            val validationScores = validation.map { cosine(textVector, it.vector) to it.isPositive }
+            val testScores = test.map { cosine(textVector, it.vector) to it.isPositive }
+            val (threshold, _) = chooseEvaluationThreshold(validationScores)
+            val metrics = calculateConfusion(testScores, threshold)
+
+            ConceptEvaluationResult(
+                concept = concept.name,
+                validationPositive = validationPositive,
+                validationNegative = validationNegative,
+                testPositive = testPositive,
+                testNegative = testNegative,
+                threshold = threshold,
+                truePositive = metrics.truePositive,
+                falsePositive = metrics.falsePositive,
+                falseNegative = metrics.falseNegative,
+                trueNegative = metrics.trueNegative,
+                precision = metrics.precision,
+                recall = metrics.recall,
+                f1 = metrics.f1
+            )
+        }
+    }
+
+    private data class EvaluationSample(
+        val split: String,
+        val isPositive: Boolean,
+        val vector: FloatArray
+    )
+
+    private data class ConfusionMetrics(
+        val truePositive: Int,
+        val falsePositive: Int,
+        val falseNegative: Int,
+        val trueNegative: Int
+    ) {
+        val precision: Float = if (truePositive + falsePositive == 0) 0f
+            else truePositive.toFloat() / (truePositive + falsePositive)
+        val recall: Float = if (truePositive + falseNegative == 0) 0f
+            else truePositive.toFloat() / (truePositive + falseNegative)
+        val f1: Float = if (precision + recall == 0f) 0f
+            else 2f * precision * recall / (precision + recall)
+    }
+
+    private fun calculateConfusion(scores: List<Pair<Float, Boolean>>, threshold: Float): ConfusionMetrics {
+        var tp = 0
+        var fp = 0
+        var fn = 0
+        var tn = 0
+        scores.forEach { (score, actual) ->
+            val predicted = score >= threshold
+            when {
+                predicted && actual -> tp++
+                predicted && !actual -> fp++
+                !predicted && actual -> fn++
+                else -> tn++
+            }
+        }
+        return ConfusionMetrics(tp, fp, fn, tn)
+    }
+
+    private fun chooseEvaluationThreshold(scores: List<Pair<Float, Boolean>>): Pair<Float, ConfusionMetrics> {
+        val sorted = scores.map { it.first }.distinct().sorted()
+        val candidates = ArrayList<Float>(sorted.size + 1)
+        candidates += sorted.first() - 0.0001f
+        sorted.zipWithNext().forEach { (lower, upper) -> candidates += (lower + upper) / 2f }
+        candidates += sorted.last() + 0.0001f
+
+        return candidates.distinct()
+            .map { threshold -> threshold to calculateConfusion(scores, threshold) }
+            .maxWithOrNull(
+                compareBy<Pair<Float, ConfusionMetrics>> { it.second.f1 }
+                    .thenBy { it.second.precision }
+                    .thenBy { it.first }
+            ) ?: error("Could not select a validation threshold.")
     }
 
     suspend fun recognise(uri: Uri, concepts: List<String>, fallbackUri: Uri? = null): List<ConceptMatch> = withContext(Dispatchers.IO) {
