@@ -26,6 +26,7 @@ class DatasetExportRepository(
         val images = dao.getAllImagesWithLabels()
         val concepts = dao.getAllConcepts()
         val labelRefs = dao.getAllImageConceptRefs()
+        val conceptFeedback = dao.getAllConceptFeedback()
         val refsByImage = labelRefs.groupBy { it.imageId }
         val conceptById = concepts.associateBy { it.id }
 
@@ -103,6 +104,17 @@ class DatasetExportRepository(
                 )
             }
 
+            val feedbackManifest = JSONArray()
+            conceptFeedback.forEach { annotation ->
+                feedbackManifest.put(
+                    JSONObject()
+                        .put("imageId", annotation.imageId)
+                        .put("conceptId", annotation.conceptId)
+                        .put("isPositive", annotation.isPositive)
+                        .put("createdAt", annotation.createdAt)
+                )
+            }
+
             val manifest = JSONObject()
                 .put("format", "ImageLearnDataset")
                 .put("formatVersion", 1)
@@ -110,6 +122,8 @@ class DatasetExportRepository(
                 .put("imageCount", images.size)
                 .put("conceptCount", concepts.size)
                 .put("labelCount", labelRefs.size)
+                .put("conceptFeedbackCount", conceptFeedback.size)
+                .put("conceptFeedback", feedbackManifest)
                 .put("concepts", conceptManifest)
                 .put("images", imageManifest)
 
