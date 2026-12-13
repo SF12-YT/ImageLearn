@@ -195,7 +195,7 @@ class ConceptRecognitionRepository(context: Context) {
         if (annotatedImages.isEmpty()) {
             return@withContext concepts.map { concept ->
                 ConceptEvaluationResult(
-                    concept, 0, 0, 0, 0, null,
+                    concept.name, 0, 0, 0, 0, null,
                     message = "No annotated Validation or Test examples yet."
                 )
             }
