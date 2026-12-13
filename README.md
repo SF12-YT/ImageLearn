@@ -5,21 +5,30 @@ ImageLearn is an Android-only image-recognition dataset and model-development ap
 ## Current status
 
 **Milestone:** 1 — Android dataset manager  
-**Current implementation:** Initial Android app scaffold, image import, Room persistence, reusable concepts and manual multi-label assignment.
+**Implemented:** image import, persistent metadata, multi-label concepts, verified URI relinking, train/validation/test split management, dataset statistics and ZIP backup/export.
 
-## Implemented in the initial app
+## Implemented
 
 - Native Kotlin Android application using Jetpack Compose.
-- Android document picker for selecting multiple images.
-- Persisted read access to selected content URIs when the provider supports it.
-- SHA-256 duplicate detection.
-- Basic MIME/dimension validation, including a pixel-count safety ceiling.
-- Room database for image metadata, reusable concepts and image-to-concept relationships.
-- Multiple independent manual labels per image.
-- Label provenance fields, initially set to manual/confirmed.
-- Image browsing with previews loaded from the original content URI.
+- Multi-image import through Android's document picker.
+- Persistable read access to selected content URIs when supported.
+- SHA-256 duplicate detection and image integrity checks during relinking/export.
+- MIME/dimension validation with a pixel-count safety ceiling.
+- Room persistence for image metadata, concepts and image-to-concept relationships.
+- Reusable concepts and multiple independent manual labels per image.
+- Label provenance and review status fields.
+- Cached app-private thumbnails; originals are not re-encoded or modified.
+- Reconnect missing source images only when their SHA-256 matches the stored record.
+- Persistent per-image TRAIN, VALIDATION and TEST assignments.
+- Dataset statistics, per-concept split counts and basic class-imbalance warnings.
+- ZIP backup containing original image bytes and a versioned JSON manifest, including concepts, labels, provenance and split assignments.
+- GitHub Actions debug and signed release APK compilation when signing secrets are configured.
 
-Original image files are not copied or modified. The database retains the content URI and hash; the selected storage provider must remain accessible.
+## Dataset backup notes
+
+Export streams the original image bytes into a temporary archive, verifies each SHA-256, and only then copies the completed ZIP to the destination selected through Android's document picker. An unavailable or modified source image causes the export to fail. The archive contains image bytes and metadata; device-specific content URIs are not portable and are not exported.
+
+The current split assignment is deterministic and approximately 80/10/10 by hash bucket, not stratified. Small datasets can have missing validation/test coverage, and near-duplicate photographs are not yet grouped to prevent leakage.
 
 ## Build configuration
 
@@ -29,17 +38,20 @@ Original image files are not copied or modified. The database retains the conten
 - Room 2.8.5
 - Compose UI 1.13.1 / Material 3 1.5.0
 - Minimum Android API: 26
-- Compile/target SDK: 36
-- Java toolchain target: 17
+- Compile SDK: API 37.1
+- Target SDK: API 36
+- Java toolchain: 17
 
-The project currently contains the Gradle wrapper distribution configuration. If wrapper launch scripts are not present in your checkout, use a local Gradle 9.6.0 installation or Android Studio's configured Gradle installation to sync and build.
+Release signing is configured through GitHub Actions secrets. The keystore and passwords must remain private and must never be committed to this repository.
 
-## Next work
+## Not implemented yet
 
-1. Add automated build verification and import tests.
-2. Generate cached thumbnails and handle unavailable source URIs.
-3. Add label search/filtering, aliases and dataset/split management.
-4. Add backup/export before beginning model work.
+- Dataset archive restoration/import and round-trip tests.
+- Label aliases, search and filtering.
+- Model inference and concept suggestions.
+- On-device model customisation/training.
+- Model evaluation and portable model export.
+- The separate semantic-search gallery application.
 
 ## Documentation
 
