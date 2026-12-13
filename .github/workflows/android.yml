@@ -53,6 +53,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease
       - name: Upload APKs for direct chat delivery
+        continue-on-error: true
         if: always() && steps.signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
