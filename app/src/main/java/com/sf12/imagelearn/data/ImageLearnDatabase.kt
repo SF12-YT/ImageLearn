@@ -63,6 +63,9 @@ interface ImageLearnDao {
     @Query("SELECT * FROM image_assets WHERE sha256 = :sha256 LIMIT 1")
     suspend fun findImageByHash(sha256: String): ImageAsset?
 
+    @Query("SELECT * FROM image_assets WHERE id = :imageId LIMIT 1")
+    suspend fun findImageById(imageId: String): ImageAsset?
+
     @Insert
     suspend fun insertImage(image: ImageAsset)
 
