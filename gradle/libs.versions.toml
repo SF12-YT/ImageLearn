@@ -10,7 +10,7 @@ material3 = "1.5.0"
 room = "2.8.5"
 coil = "3.3.0"
 coroutines = "1.10.2"
-onnxRuntime = "1.22.0"
+onnxRuntime = "1.32.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
