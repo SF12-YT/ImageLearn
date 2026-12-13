@@ -70,6 +70,9 @@ interface ImageLearnDao {
     @Query("SELECT * FROM concepts ORDER BY name COLLATE NOCASE")
     suspend fun getAllConcepts(): List<Concept>
 
+    @Query("SELECT * FROM image_concepts ORDER BY imageId, conceptId")
+    suspend fun getAllImageConceptRefs(): List<ImageConceptCrossRef>
+
     @Query("SELECT * FROM image_assets WHERE sha256 = :sha256 LIMIT 1")
     suspend fun findImageByHash(sha256: String): ImageAsset?
 
