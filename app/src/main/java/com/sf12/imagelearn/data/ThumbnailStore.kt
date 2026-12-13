@@ -62,7 +62,7 @@ class ThumbnailStore(private val context: Context) {
 
     private fun sampleSize(width: Int, height: Int, maxEdge: Int): Int {
         var sample = 1
-        while (width / (sample * 2) >= maxEdge && height / (sample * 2) >= maxEdge) {
+        while (maxOf(width, height) / (sample * 2) >= maxEdge) {
             sample *= 2
         }
         return sample
