@@ -205,7 +205,11 @@ private fun ImageLearnApp() {
                         OutlinedButton(
                             onClick = { showDatasetImagePicker = true },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Choose dataset image to compare") }
+                        ) { Text("Choose image from dataset") }
+                        TextButton(
+                            onClick = { recognitionPicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Choose image with Android file picker instead") }
                     }
                 }
 
