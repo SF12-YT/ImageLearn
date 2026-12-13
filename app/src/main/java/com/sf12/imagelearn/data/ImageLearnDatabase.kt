@@ -1,0 +1,99 @@
+package com.sf12.imagelearn.data
+
+import android.content.Context
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "image_assets", indices = [Index(value = ["sha256"], unique = true)])
+data class ImageAsset(
+    @PrimaryKey val id: String,
+    val contentUri: String,
+    val sha256: String,
+    val displayName: String,
+    val mimeType: String,
+    val width: Int?,
+    val height: Int?,
+    val sizeBytes: Long?,
+    val importedAt: Long
+)
+
+@Entity(tableName = "concepts", indices = [Index(value = ["name"], unique = true)])
+data class Concept(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAt: Long
+)
+
+@Entity(
+    tableName = "image_concepts",
+    primaryKeys = ["imageId", "conceptId"],
+    foreignKeys = [
+        ForeignKey(entity = ImageAsset::class, parentColumns = ["id"], childColumns = ["imageId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Concept::class, parentColumns = ["id"], childColumns = ["conceptId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("conceptId")]
+)
+data class ImageConceptCrossRef(
+    val imageId: String,
+    val conceptId: String,
+    val source: String = "MANUAL",
+    val reviewStatus: String = "CONFIRMED",
+    val createdAt: Long
+)
+
+data class ImageAssetWithLabels(
+    @Embedded val image: ImageAsset,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "id",
+        associateBy = Junction(value = ImageConceptCrossRef::class, parentColumn = "imageId", entityColumn = "conceptId")
+    )
+    val labels: List<Concept>
+)
+
+@Dao
+interface ImageLearnDao {
+    @Transaction
+    @Query("SELECT * FROM image_assets ORDER BY importedAt DESC")
+    fun observeImages(): Flow<List<ImageAssetWithLabels>>
+
+    @Query("SELECT * FROM concepts ORDER BY name COLLATE NOCASE")
+    fun observeConcepts(): Flow<List<Concept>>
+
+    @Query("SELECT * FROM image_assets WHERE sha256 = :sha256 LIMIT 1")
+    suspend fun findImageByHash(sha256: String): ImageAsset?
+
+    @Insert
+    suspend fun insertImage(image: ImageAsset)
+
+    @Insert
+    suspend fun insertConcept(concept: Concept)
+
+    @Insert
+    suspend fun insertLabels(labels: List<ImageConceptCrossRef>)
+
+    @Query("DELETE FROM image_concepts WHERE imageId = :imageId")
+    suspend fun clearLabels(imageId: String)
+
+    @Transaction
+    suspend fun replaceLabels(imageId: String, labels: List<ImageConceptCrossRef>) {
+        clearLabels(imageId)
+        if (labels.isNotEmpty()) insertLabels(labels)
+    }
+}
+
+@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 1, exportSchema = false)
+abstract class ImageLearnDatabase : RoomDatabase() {
+    abstract fun dao(): ImageLearnDao
+
+    companion object {
+        @Volatile private var instance: ImageLearnDatabase? = null
+        fun get(context: Context): ImageLearnDatabase = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(
+                context.applicationContext,
+                ImageLearnDatabase::class.java,
+                "imagelearn.db"
+            ).build().also { instance = it }
+        }
+    }
+}
