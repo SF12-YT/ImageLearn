@@ -258,8 +258,8 @@ private fun DatasetStatisticsDialog(
     val unlabelledCount = images.count { it.labels.isEmpty() }
     val labelledCount = images.size - unlabelledCount
     val conceptCounts = concepts.map { concept ->
-        concept to images.count { image -> image.labels.any { it.id == concept.id } }
-    }.sortedBy { it.second }
+        concept to images.filter { image -> image.labels.any { it.id == concept.id } }
+    }.sortedBy { it.second.size }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -280,22 +280,26 @@ private fun DatasetStatisticsDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(concept.name, maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(count.toString(), fontWeight = FontWeight.SemiBold)
+                            Text(count.size.toString(), fontWeight = FontWeight.SemiBold)
                         }
                         LinearProgressIndicator(
-                            progress = { if (images.isEmpty()) 0f else count.toFloat() / images.size.toFloat() },
+                            progress = { if (images.isEmpty()) 0f else count.size.toFloat() / images.size.toFloat() },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (count == 0) {
+                        val trainExamples = count.count { it.image.datasetSplit == "TRAIN" }
+                        val validationExamples = count.count { it.image.datasetSplit == "VALIDATION" }
+                        val testExamples = count.count { it.image.datasetSplit == "TEST" }
+                        Text("Train $trainExamples · Validation $validationExamples · Test $testExamples", style = MaterialTheme.typography.labelSmall)
+                        if (count.isEmpty()) {
                             Text("No labelled examples", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                        } else if (count < 10) {
+                        } else if (count.size < 10) {
                             Text("Very small sample — collect more examples before training.", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
                 if (conceptCounts.size >= 2) {
                     item {
-                        val nonZero = conceptCounts.map { it.second }.filter { it > 0 }
+                        val nonZero = conceptCounts.map { it.second.size }.filter { it > 0 }
                         if (nonZero.isNotEmpty()) {
                             val maxCount = nonZero.maxOrNull() ?: 0
                             val minCount = nonZero.minOrNull() ?: 0
