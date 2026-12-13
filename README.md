@@ -1,43 +1,45 @@
 # ImageLearn
 
-ImageLearn is a local-first image-recognition dataset and model-development platform. Its long-term goal is to let users build reusable visual-recognition models and export them for independent applications, including semantic image-search galleries.
+ImageLearn is an Android-only image-recognition dataset and model-development application. Its long-term goal is to let users build reusable visual-recognition models and export them for independent Android applications, including a semantic image-search gallery.
 
 ## Project status
 
 **Phase:** Planning and foundation  
-**Current milestone:** Milestone 1 — image dataset manager  
+**Current milestone:** Milestone 1 — Android dataset manager  
 **Implementation status:** Not yet started
 
 ## Core principles
 
+- The application is built for Android; there is no desktop product target.
 - Images can have multiple independent concept labels.
 - Concepts are reusable across images and have stable identifiers.
 - Automatically suggested labels are distinct from user-confirmed ground truth.
 - Training, validation and test datasets remain logically separate.
 - Model versions, training runs and evaluations are reproducible.
-- The training application and consuming applications communicate through a documented model package and inference interface.
-- Original images are preserved; derived thumbnails and embeddings are disposable/rebuildable.
+- Exported model packages have a documented format and Android inference contract.
+- Original images are preserved; derived thumbnails and embeddings are rebuildable.
 
 ## Planned capabilities
 
-1. Import individual images and collections.
+1. Import images and collections from Android storage.
 2. Manually assign reusable concept labels.
-3. Suggest labels automatically using a pretrained vision-language model.
-4. Train custom multi-label classifiers and, later, fine-tune encoders.
+3. Suggest labels automatically using a compatible on-device vision model.
+4. Train/customise multi-label recognition models, subject to Android runtime feasibility.
 5. Evaluate against independently labelled test datasets.
 6. Export and re-import portable model packages.
-7. Power a separate semantic image-search application.
+7. Power a separate Android semantic image-search gallery.
 
 ## Initial technical direction
 
-- Python and PyTorch for model development and training.
-- A modular application/data layer, with Android deployment evaluated as a target.
-- SQLite for metadata and dataset relationships.
-- Filesystem storage for original images and derived assets.
-- ONNX as the initial model portability target, subject to model/operator compatibility tests.
-- Pretrained vision-language encoders before considering training from scratch.
+- Kotlin and native Android APIs for the application.
+- Android Storage Access Framework / Photo Picker for user-controlled image import.
+- Room (SQLite) for metadata and dataset relationships.
+- App-private filesystem storage for derived assets and model files; preserve source images.
+- Benchmark Android-compatible inference runtimes (LiteRT and ONNX Runtime Mobile are candidates).
+- Prefer pretrained mobile-capable vision encoders; do not train an encoder from scratch unnecessarily.
+- Investigate on-device training/customisation before choosing a training implementation.
 
-These are initial decisions, not irreversible constraints. See [Architecture](docs/ARCHITECTURE.md).
+These are initial directions, not irreversible constraints. See [Architecture](docs/ARCHITECTURE.md).
 
 ## Documentation
 
@@ -48,4 +50,4 @@ These are initial decisions, not irreversible constraints. See [Architecture](do
 
 ## Development rule
 
-Do not begin model training until the dataset, label provenance, split isolation and evaluation contracts are defined and tested.
+Do not begin model training until the dataset, label provenance, split isolation, Android runtime constraints and evaluation contracts are defined and tested.
