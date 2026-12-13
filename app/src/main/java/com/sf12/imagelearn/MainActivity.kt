@@ -23,6 +23,7 @@ import com.sf12.imagelearn.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -136,6 +137,12 @@ private fun ImageLearnApp() {
 
 @Composable
 private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val preview = remember(item.image.id) {
+        File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
+            .takeIf { it.isFile && it.length() > 0L }
+            ?: Uri.parse(item.image.contentUri)
+    }
     Card(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(10.dp),
@@ -143,7 +150,7 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
-                model = Uri.parse(item.image.contentUri),
+                model = preview,
                 contentDescription = item.image.displayName,
                 modifier = Modifier.size(92.dp),
                 contentScale = ContentScale.Crop
