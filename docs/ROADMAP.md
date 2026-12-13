@@ -4,22 +4,27 @@
 - [x] Establish project objectives and architectural boundaries.
 - [x] Define initial data and model contracts.
 - [x] Confirm Android-only product direction.
-- [ ] Select Android project structure, minimum SDK and build tooling.
-- [ ] Add development environment and automated checks.
+- [x] Select native Kotlin/Compose application structure.
+- [x] Set minimum API 26, compile/target SDK 36 and Java 17.
+- [x] Add Gradle version catalog and Android build configuration.
+- [ ] Verify the first build in CI and Android Studio.
 
 ## Milestone 1 — Android dataset manager
-- [ ] Create native Android project in Kotlin.
-- [ ] Build image import using Android's Photo Picker / Storage Access Framework.
-- [ ] Validate supported formats and reject malformed/oversized inputs safely.
-- [ ] Compute content hashes and stable image identifiers.
-- [ ] Generate thumbnails without modifying originals.
-- [ ] Persist metadata with Room/SQLite.
-- [ ] Build reusable concept vocabulary.
-- [ ] Support multiple labels per image.
-- [ ] Record label provenance and review status.
-- [ ] Support browsing, search/filtering and label correction.
-- [ ] Handle persisted URI permissions and missing source files.
-- [ ] Add database migrations and a user-controlled backup/export path.
+- [x] Create native Android project in Kotlin.
+- [x] Import multiple images through Android's document picker.
+- [x] Request persistent read access to selected content URIs where supported.
+- [x] Compute SHA-256 hashes and skip duplicate image content.
+- [x] Store image metadata in Room/SQLite.
+- [x] Build reusable concept vocabulary.
+- [x] Support multiple manual labels per image.
+- [x] Record manual label provenance and confirmation status.
+- [x] Browse imported images and edit their labels.
+- [ ] Add robust format/decoder validation and import diagnostics.
+- [ ] Generate cached thumbnails without modifying originals.
+- [ ] Handle missing/revoked source URIs and re-linking.
+- [ ] Add label aliases, search and filtering.
+- [ ] Add named datasets and train/validation/test split management.
+- [ ] Add database migration tests and a user-controlled backup/export path.
 
 **Exit criteria:** A user can import a collection from Android storage, label images with reusable individual concepts, close/reopen the app, and retrieve the same dataset without losing originals or label provenance.
 
