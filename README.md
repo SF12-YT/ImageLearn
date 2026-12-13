@@ -4,7 +4,7 @@ ImageLearn is an Android-only image-recognition dataset and model-development ap
 
 ## Current status
 
-**Milestone:** 1 — Android dataset manager  
+**Milestone:** 2 — concept-only on-device recognition (in progress)  
 **Implemented:** image import, persistent metadata, multi-label concepts, verified URI relinking, train/validation/test split management, dataset statistics and ZIP backup/export.
 
 ## Implemented
@@ -23,6 +23,13 @@ ImageLearn is an Android-only image-recognition dataset and model-development ap
 - Dataset statistics, per-concept split counts and basic class-imbalance warnings.
 - ZIP backup containing original image bytes and a versioned JSON manifest, including concepts, labels, provenance and split assignments.
 - GitHub Actions debug and signed release APK compilation when signing secrets are configured.
+
+## Concept recognition
+
+- Recognition compares a selected image against concept names already created by the user.
+- Results are ranked similarity suggestions only; they are never written to image labels.
+- The MobileCLIP2-S0 model and tokenizer are downloaded on first use and stored in app-private storage.
+- Model weights are provided by a third-party Hugging Face repository under Apple’s AMLR model licence; review the licence terms before redistributing the model or app.
 
 ## Dataset backup notes
 
@@ -48,7 +55,7 @@ Release signing is configured through GitHub Actions secrets. The keystore and p
 
 - Dataset archive restoration/import and round-trip tests.
 - Label aliases, search and filtering.
-- Model inference and concept suggestions.
+- MobileCLIP2-S0 concept-only inference (initial integration in progress).
 - On-device model customisation/training.
 - Model evaluation and portable model export.
 - The separate semantic-search gallery application.

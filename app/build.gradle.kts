@@ -26,8 +26,11 @@ android {
         applicationId = "com.sf12.imagelearn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 6
+        versionName = "0.6.0"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -73,7 +76,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
-    implementation(libs.mlkit.image.labeling)
+    implementation(libs.onnxruntime.android)
     ksp(libs.androidx.room.compiler)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -22,7 +22,8 @@
 - [x] Add MIME/dimension validation, duplicate detection and per-file import diagnostics.
 - [x] Generate cached thumbnails without modifying originals.
 - [x] Handle missing/revoked source URIs and re-linking with SHA-256 verification.
-- [ ] Add label aliases, search and filtering.
+- [ ] Add label aliases and advanced dataset filtering.
+- [x] Add concept-name search to management, creation, image annotation and bulk assignment.
 - [x] Show dataset statistics, per-concept counts and basic class-imbalance warnings.
 - [x] Add persistent per-image train/validation/test split management.
 - [ ] Add database migration tests and automated round-trip tests for the dataset archive format.
@@ -55,8 +56,10 @@
 ## Milestone 4 — Evaluation
 - [ ] Import independent evaluation datasets and ground truth.
 - [ ] Enforce train/validation/test separation and duplicate checks.
-- [ ] Calculate precision, recall, F1, macro/micro averages and mAP where appropriate.
-- [ ] Report per-concept performance and false positives/negatives.
+- [x] Add explicit Present / Not present / Unmarked concept annotations.
+- [x] Calibrate a per-concept similarity threshold on validation annotations only.
+- [x] Report per-concept precision, recall, F1 and confusion counts on held-out test annotations.
+- [ ] Add macro/micro averages and mAP where appropriate.
 - [ ] Compare model versions on the same frozen evaluation set.
 
 **Exit criteria:** Evaluation is repeatable, versioned and cannot accidentally train on test examples.
