@@ -83,13 +83,17 @@ private fun ImageLearnApp() {
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 Text(images.size.toString() + " images · " + concepts.size + " concepts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
+                val validationCount = images.count { it.image.datasetSplit == "VALIDATION" }
+                val testCount = images.count { it.image.datasetSplit == "TEST" }
+                Text("Train $trainCount · Validation $validationCount · Test $testCount", style = MaterialTheme.typography.bodySmall)
                 if (images.isEmpty()) {
                     Spacer(Modifier.height(24.dp))
                     Text("Your dataset is empty. Import a few images to get started.")
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(images, key = { it.image.id }) { item ->
-                            ImageRow(item, onClick = { selectedImage = item }, onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) })
+                            ImageRow(item, onClick = { selectedImage = item }, onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) }, onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } })
                         }
                     }
                 }
@@ -150,7 +154,7 @@ private fun ImageLearnApp() {
 }
 
 @Composable
-private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit) {
+private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
     val context = LocalContext.current
     val preview = remember(item.image.id) {
         File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
@@ -179,6 +183,19 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: 
                     if (item.labels.isEmpty()) "No concepts assigned" else item.labels.joinToString(" · ") { it.name },
                     style = MaterialTheme.typography.bodySmall
                 )
+                Text("Split: " + item.image.datasetSplit.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall)
+                var splitMenuExpanded by remember(item.image.id) { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { splitMenuExpanded = true }, contentPadding = PaddingValues(0.dp)) { Text("Change split") }
+                    DropdownMenu(expanded = splitMenuExpanded, onDismissRequest = { splitMenuExpanded = false }) {
+                        listOf("TRAIN", "VALIDATION", "TEST").forEach { split ->
+                            DropdownMenuItem(
+                                text = { Text(split.lowercase().replaceFirstChar { it.uppercase() }) },
+                                onClick = { splitMenuExpanded = false; onSplitChange(split) }
+                            )
+                        }
+                    }
+                }
                 Text("Tap to edit labels", style = MaterialTheme.typography.labelSmall)
                 TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original image") }
             }
