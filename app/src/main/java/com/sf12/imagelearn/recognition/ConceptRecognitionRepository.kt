@@ -11,11 +11,8 @@ import com.sf12.imagelearn.data.ImageAssetWithLabels
 import com.sf12.imagelearn.data.ImageEmbedding
 import com.sf12.imagelearn.data.ImageLearnDao
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -54,7 +51,6 @@ class ConceptRecognitionRepository(context: Context) {
         ClipBpeTokenizer(File(modelDir, "vocab.json").readText(), File(modelDir, "merges.txt").readText())
     }
     private val textEmbeddingCache = HashMap<String, FloatArray>()
-    private val indexSemaphore = Semaphore(2)
 
     suspend fun indexMissingImages(
         dao: ImageLearnDao,
@@ -65,33 +61,41 @@ class ConceptRecognitionRepository(context: Context) {
         // Initialise once; the sessions are retained for the lifetime of this repository.
         visionSession
         textSession
-        val cachedById = dao.getAllImageEmbeddings().associateBy { it.imageId }
+        val cachedById = dao.getImageEmbeddingMetadata().associateBy { it.imageId }
         val missing = images.filter { image ->
             val cached = cachedById[image.image.id]
             cached == null || cached.sourceSha256 != image.image.sha256 || cached.modelRevision != revision
         }
         val completed = AtomicInteger(0)
+        val nextIndex = AtomicInteger(0)
         coroutineScope {
-            missing.map { item ->
-                async(Dispatchers.IO) {
-                    indexSemaphore.withPermit {
+            repeat(minOf(INDEX_WORKERS, missing.size)) {
+                launch(Dispatchers.IO) {
+                    val pending = ArrayList<ImageEmbedding>(EMBEDDING_BATCH_SIZE)
+                    while (true) {
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= missing.size) break
+                        val item = missing[index]
                         val bitmap = decodeBitmap(Uri.parse(item.image.contentUri))
                             ?: error("Could not open ${item.image.displayName}")
                         val vector = try { encodeImage(bitmap) } finally { bitmap.recycle() }
-                        dao.saveImageEmbedding(
-                            ImageEmbedding(
-                                imageId = item.image.id,
-                                sourceSha256 = item.image.sha256,
-                                vector = vector.toByteArray(),
-                                dimensions = vector.size,
-                                modelRevision = revision,
-                                createdAt = System.currentTimeMillis()
-                            )
+                        pending += ImageEmbedding(
+                            imageId = item.image.id,
+                            sourceSha256 = item.image.sha256,
+                            vector = vector.toByteArray(),
+                            dimensions = vector.size,
+                            modelRevision = revision,
+                            createdAt = System.currentTimeMillis()
                         )
+                        onProgress(IndexProgress(completed.incrementAndGet(), missing.size))
+                        if (pending.size >= EMBEDDING_BATCH_SIZE) {
+                            dao.saveImageEmbeddings(pending.toList())
+                            pending.clear()
+                        }
                     }
-                    onProgress(IndexProgress(completed.incrementAndGet(), missing.size))
+                    if (pending.isNotEmpty()) dao.saveImageEmbeddings(pending)
                 }
-            }.awaitAll()
+            }
         }
     }
 
@@ -104,13 +108,34 @@ class ConceptRecognitionRepository(context: Context) {
         require(query.isNotBlank()) { "Enter something to search for." }
         indexMissingImages(dao, images, onProgress)
         val queryVector = encodeText(query.trim())
-        val embeddings = dao.getAllImageEmbeddings().associateBy { it.imageId }
-        images.mapNotNull { item ->
-            val cached = embeddings[item.image.id] ?: return@mapNotNull null
-            if (cached.sourceSha256 != item.image.sha256 || cached.modelRevision != revision) return@mapNotNull null
-            val vector = cached.vector.toFloatArray(cached.dimensions)
-            ImageSearchMatch(item, (cosine(queryVector, vector).coerceIn(-1f, 1f).plus(1f) * 50f).toInt())
-        }.sortedByDescending { it.similarityPercent }
+        val imagesById = images.associateBy { it.image.id }
+        val bestMatches = java.util.PriorityQueue<ImageSearchMatch>(
+            MAX_SEARCH_RESULTS,
+            compareBy { it.similarityPercent }
+        )
+        var afterImageId = ""
+        while (true) {
+            val page = dao.getImageEmbeddingsPage(afterImageId, SEARCH_PAGE_SIZE)
+            if (page.isEmpty()) break
+            for (cached in page) {
+                afterImageId = cached.imageId
+                val item = imagesById[cached.imageId] ?: continue
+                if (cached.sourceSha256 != item.image.sha256 || cached.modelRevision != revision) continue
+                val vector = cached.vector.toFloatArray(cached.dimensions)
+                val match = ImageSearchMatch(
+                    item,
+                    (cosine(queryVector, vector).coerceIn(-1f, 1f).plus(1f) * 50f).toInt()
+                )
+                if (bestMatches.size < MAX_SEARCH_RESULTS) {
+                    bestMatches.add(match)
+                } else if (match.similarityPercent > bestMatches.peek().similarityPercent) {
+                    bestMatches.poll()
+                    bestMatches.add(match)
+                }
+            }
+            if (page.size < SEARCH_PAGE_SIZE) break
+        }
+        bestMatches.sortedByDescending { it.similarityPercent }
     }
 
     suspend fun recognise(uri: Uri, concepts: List<String>, fallbackUri: Uri? = null): List<ConceptMatch> = withContext(Dispatchers.IO) {
@@ -264,5 +289,12 @@ class ConceptRecognitionRepository(context: Context) {
         require(size == count * 4) { "Cached embedding is damaged." }
         val buffer = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
         return FloatArray(count) { buffer.float }
+    }
+
+    private companion object {
+        const val INDEX_WORKERS = 2
+        const val EMBEDDING_BATCH_SIZE = 16
+        const val SEARCH_PAGE_SIZE = 256
+        const val MAX_SEARCH_RESULTS = 50
     }
 }

@@ -64,6 +64,12 @@ data class ImageEmbedding(
     val createdAt: Long
 )
 
+data class ImageEmbeddingMetadata(
+    val imageId: String,
+    val sourceSha256: String,
+    val modelRevision: String
+)
+
 @Dao
 interface ImageLearnDao {
     @Transaction
@@ -105,8 +111,17 @@ interface ImageLearnDao {
     @Query("SELECT * FROM image_embeddings")
     suspend fun getAllImageEmbeddings(): List<ImageEmbedding>
 
+    @Query("SELECT imageId, sourceSha256, modelRevision FROM image_embeddings")
+    suspend fun getImageEmbeddingMetadata(): List<ImageEmbeddingMetadata>
+
+    @Query("SELECT * FROM image_embeddings WHERE imageId > :afterImageId ORDER BY imageId ASC LIMIT :limit")
+    suspend fun getImageEmbeddingsPage(afterImageId: String, limit: Int): List<ImageEmbedding>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveImageEmbedding(embedding: ImageEmbedding)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveImageEmbeddings(embeddings: List<ImageEmbedding>)
 
     @Query("DELETE FROM image_embeddings WHERE imageId = :imageId")
     suspend fun deleteImageEmbedding(imageId: String)

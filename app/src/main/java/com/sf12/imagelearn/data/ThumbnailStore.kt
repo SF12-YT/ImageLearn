@@ -24,9 +24,9 @@ class ThumbnailStore(private val context: Context) {
 
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(source)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            } ?: return@withContext false
+            val boundsInput = context.contentResolver.openInputStream(source)
+                ?: return@withContext false
+            boundsInput.use { BitmapFactory.decodeStream(it, null, bounds) }
 
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext false
 
