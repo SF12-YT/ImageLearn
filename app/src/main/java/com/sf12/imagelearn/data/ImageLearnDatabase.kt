@@ -54,6 +54,16 @@ data class ImageAssetWithLabels(
     val labels: List<Concept>
 )
 
+@Entity(tableName = "image_embeddings")
+data class ImageEmbedding(
+    @PrimaryKey val imageId: String,
+    val sourceSha256: String,
+    val vector: ByteArray,
+    val dimensions: Int,
+    val modelRevision: String,
+    val createdAt: Long
+)
+
 @Dao
 interface ImageLearnDao {
     @Transaction
@@ -72,6 +82,19 @@ interface ImageLearnDao {
 
     @Query("SELECT * FROM image_concepts ORDER BY imageId, conceptId")
     suspend fun getAllImageConceptRefs(): List<ImageConceptCrossRef>
+
+    @Query("UPDATE concepts SET name = :name WHERE id = :conceptId")
+    suspend fun renameConcept(conceptId: String, name: String)
+
+    @Query("DELETE FROM image_concepts WHERE imageId IN (:imageIds)")
+    suspend fun clearLabelsForImages(imageIds: List<String>)
+
+    @Transaction
+    suspend fun replaceLabelsForImages(imageIds: List<String>, labels: List<ImageConceptCrossRef>) {
+        if (imageIds.isEmpty()) return
+        clearLabelsForImages(imageIds)
+        if (labels.isNotEmpty()) insertLabels(labels)
+    }
 
     @Query("SELECT * FROM image_assets WHERE sha256 = :sha256 LIMIT 1")
     suspend fun findImageByHash(sha256: String): ImageAsset?
@@ -104,7 +127,7 @@ interface ImageLearnDao {
     }
 }
 
-@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class], version = 2, exportSchema = true)
+@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class, ImageEmbedding::class], version = 3, exportSchema = true)
 abstract class ImageLearnDatabase : RoomDatabase() {
     abstract fun dao(): ImageLearnDao
 
@@ -114,6 +137,12 @@ abstract class ImageLearnDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE image_assets ADD COLUMN datasetSplit TEXT NOT NULL DEFAULT 'TRAIN'")
             }
         }
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS image_embeddings (imageId TEXT NOT NULL PRIMARY KEY, sourceSha256 TEXT NOT NULL, vector BLOB NOT NULL, dimensions INTEGER NOT NULL, modelRevision TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_image_embeddings_sourceSha256 ON image_embeddings(sourceSha256)")
+            }
+        }
 
         @Volatile private var instance: ImageLearnDatabase? = null
         fun get(context: Context): ImageLearnDatabase = instance ?: synchronized(this) {
@@ -121,7 +150,7 @@ abstract class ImageLearnDatabase : RoomDatabase() {
                 context.applicationContext,
                 ImageLearnDatabase::class.java,
                 "imagelearn.db"
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }
