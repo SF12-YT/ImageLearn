@@ -9,7 +9,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,8 +20,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.sf12.imagelearn.data.*
+import com.sf12.imagelearn.recognition.ImageRecognitionRepository
+import com.sf12.imagelearn.recognition.RecognitionSuggestion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,15 +46,21 @@ private fun ImageLearnApp() {
     val dao = remember { ImageLearnDatabase.get(context).dao() }
     val importer = remember { ImageImportRepository(context, dao) }
     val exporter = remember { DatasetExportRepository(context, dao) }
+    val recogniser = remember { ImageRecognitionRepository(context) }
     val images by dao.observeImages().collectAsState(initial = emptyList())
     val concepts by dao.observeConcepts().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("Import images to begin building your dataset.") }
+
+    var status by remember { mutableStateOf("Your image workspace is ready.") }
     var showNewConcept by remember { mutableStateOf(false) }
     var conceptName by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<ImageAssetWithLabels?>(null) }
     var relinkTargetId by remember { mutableStateOf<String?>(null) }
     var showStatistics by remember { mutableStateOf(false) }
+    var recognitionUri by remember { mutableStateOf<Uri?>(null) }
+    var recognitionResults by remember { mutableStateOf<List<RecognitionSuggestion>>(emptyList()) }
+    var recognitionLoading by remember { mutableStateOf(false) }
+    var recognitionError by remember { mutableStateOf<String?>(null) }
 
     val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val imageId = relinkTargetId
@@ -69,9 +81,9 @@ private fun ImageLearnApp() {
             scope.launch {
                 try {
                     val result = withContext(Dispatchers.IO) { exporter.export(destination) }
-                    status = "Exported ${result.imageCount} images, ${result.conceptCount} concepts and ${result.labelCount} labels."
+                    status = "Exported \${result.imageCount} images, \${result.conceptCount} concepts and \${result.labelCount} labels."
                 } catch (error: Exception) {
-                    status = "Export failed: ${error.message ?: "could not create dataset archive"}"
+                    status = "Export failed: \${error.message ?: "could not create dataset archive"}"
                 }
             }
         }
@@ -79,39 +91,115 @@ private fun ImageLearnApp() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected: List<Uri> ->
         if (selected.isNotEmpty()) {
-            status = "Importing " + selected.size + " image(s)…"
+            status = "Importing \${selected.size} image(s)…"
             scope.launch {
                 val result = importer.importUris(selected)
-                status = "Imported " + result.imported + " · duplicates " + result.duplicates + " · failed " + result.failed
+                status = "Imported \${result.imported} · duplicates \${result.duplicates} · failed \${result.failed}"
+            }
+        }
+    }
+
+    val recognitionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            recognitionUri = uri
+            recognitionResults = emptyList()
+            recognitionError = null
+            recognitionLoading = true
+            scope.launch {
+                try {
+                    try {
+                        context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Exception) {
+                        // The current read grant is sufficient for this recognition session.
+                    }
+                    recognitionResults = recogniser.recognise(uri)
+                    if (recognitionResults.isEmpty()) recognitionError = "The model did not return any labels for this image."
+                } catch (error: Exception) {
+                    recognitionError = error.message ?: "The image could not be analysed."
+                } finally {
+                    recognitionLoading = false
+                }
             }
         }
     }
 
     MaterialTheme {
-        Scaffold(topBar = { TopAppBar(title = { Text("ImageLearn") }) }) { padding ->
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("ImageLearn", fontWeight = FontWeight.Bold)
+                            Text("Visual recognition workspace", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                )
+            }
+        ) { padding ->
             Column(
-                Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { picker.launch(arrayOf("image/*")) }) { Text("Import images") }
-                    OutlinedButton(onClick = { showNewConcept = true }) { Text("New concept") }
-                    OutlinedButton(onClick = { showStatistics = true }) { Text("Statistics") }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Explore what an image contains", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            "Try the built-in vision model on a single picture. It returns ranked labels without changing your dataset.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Button(
+                            onClick = { recognitionPicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Choose image to recognise") }
+                    }
                 }
-                OutlinedButton(onClick = { exportPicker.launch("ImageLearn-dataset.zip") }) { Text("Export dataset backup (.zip)") }
-                Text(status, style = MaterialTheme.typography.bodySmall)
-                Text(images.size.toString() + " images · " + concepts.size + " concepts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your dataset", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("\${images.size} images", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { picker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Text("Import images") }
+                    OutlinedButton(onClick = { showNewConcept = true }, modifier = Modifier.weight(1f)) { Text("New concept") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showStatistics = true }, modifier = Modifier.weight(1f)) { Text("Statistics") }
+                    OutlinedButton(onClick = { exportPicker.launch("ImageLearn-dataset.zip") }, modifier = Modifier.weight(1f)) { Text("Backup ZIP") }
+                }
+
                 val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
                 val validationCount = images.count { it.image.datasetSplit == "VALIDATION" }
                 val testCount = images.count { it.image.datasetSplit == "TEST" }
-                Text("Train $trainCount · Validation $validationCount · Test $testCount", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    SplitCount("Train", trainCount)
+                    SplitCount("Validation", validationCount)
+                    SplitCount("Test", testCount)
+                    SplitCount("Concepts", concepts.size)
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
                 if (images.isEmpty()) {
-                    Spacer(Modifier.height(24.dp))
-                    Text("Your dataset is empty. Import a few images to get started.")
+                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Your dataset is empty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Import a collection of images and create concepts to begin building your own dataset.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
                         items(images, key = { it.image.id }) { item ->
-                            ImageRow(item, onClick = { selectedImage = item }, onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) }, onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } })
+                            ImageRow(
+                                item = item,
+                                onClick = { selectedImage = item },
+                                onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) },
+                                onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } }
+                            )
                         }
                     }
                 }
@@ -119,12 +207,22 @@ private fun ImageLearnApp() {
         }
     }
 
-    if (showStatistics) {
-        DatasetStatisticsDialog(
-            images = images,
-            concepts = concepts,
-            onDismiss = { showStatistics = false }
+    if (recognitionUri != null) {
+        RecognitionDialog(
+            uri = recognitionUri!!,
+            results = recognitionResults,
+            loading = recognitionLoading,
+            error = recognitionError,
+            onDismiss = { recognitionUri = null },
+            onChooseAnother = {
+                recognitionUri = null
+                recognitionPicker.launch(arrayOf("image/*"))
+            }
         )
+    }
+
+    if (showStatistics) {
+        DatasetStatisticsDialog(images = images, concepts = concepts, onDismiss = { showStatistics = false })
     }
 
     if (showNewConcept) {
@@ -132,12 +230,7 @@ private fun ImageLearnApp() {
             onDismissRequest = { showNewConcept = false },
             title = { Text("Create concept") },
             text = {
-                OutlinedTextField(
-                    value = conceptName,
-                    onValueChange = { conceptName = it },
-                    label = { Text("Concept name") },
-                    singleLine = true
-                )
+                OutlinedTextField(value = conceptName, onValueChange = { conceptName = it }, label = { Text("Concept name") }, singleLine = true)
             },
             confirmButton = {
                 Button(onClick = {
@@ -180,102 +273,134 @@ private fun ImageLearnApp() {
 }
 
 @Composable
-private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
-    val context = LocalContext.current
-    val preview = remember(item.image.id, item.image.contentUri) {
-        File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
-            .takeIf { it.isFile && it.length() > 0L }
-            ?: Uri.parse(item.image.contentUri)
+private fun SplitCount(label: String, count: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(count.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Card(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = preview,
-                contentDescription = item.image.displayName,
-                modifier = Modifier.size(92.dp),
-                contentScale = ContentScale.Crop
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.image.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                val dimensions = if (item.image.width != null && item.image.height != null) {
-                    item.image.width.toString() + " × " + item.image.height
-                } else item.image.mimeType
-                Text(dimensions, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    if (item.labels.isEmpty()) "No concepts assigned" else item.labels.joinToString(" · ") { it.name },
-                    style = MaterialTheme.typography.bodySmall
+}
+
+@Composable
+private fun RecognitionDialog(
+    uri: Uri,
+    results: List<RecognitionSuggestion>,
+    loading: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onChooseAnother: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Recognition results", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("General-purpose on-device model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+                AsyncImage(
+                    model = uri,
+                    contentDescription = "Image being analysed",
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    contentScale = ContentScale.Fit
                 )
-                Text("Split: " + item.image.datasetSplit.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall)
-                var splitMenuExpanded by remember(item.image.id) { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { splitMenuExpanded = true }, contentPadding = PaddingValues(0.dp)) { Text("Change split") }
-                    DropdownMenu(expanded = splitMenuExpanded, onDismissRequest = { splitMenuExpanded = false }) {
-                        listOf("TRAIN", "VALIDATION", "TEST").forEach { split ->
-                            DropdownMenuItem(
-                                text = { Text(split.lowercase().replaceFirstChar { it.uppercase() }) },
-                                onClick = { splitMenuExpanded = false; onSplitChange(split) }
-                            )
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Analysing image…", style = MaterialTheme.typography.bodyMedium)
+                } else if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text("\${results.size} suggested labels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(results, key = { it.label }) { suggestion ->
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(suggestion.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    Text("\${(suggestion.confidence * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { suggestion.confidence },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
-                Text("Tap to edit labels", style = MaterialTheme.typography.labelSmall)
-                TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original image") }
+                Text(
+                    "Scores are model confidence signals, not guaranteed probabilities. These suggestions are not saved as dataset labels.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(onClick = onChooseAnother, modifier = Modifier.fillMaxWidth()) { Text("Choose another image") }
             }
         }
     }
 }
 
 @Composable
-private fun LabelEditor(
-    image: ImageAssetWithLabels,
-    concepts: List<Concept>,
-    onDismiss: () -> Unit,
-    onSave: (Set<String>) -> Unit
-) {
+private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
+    val context = LocalContext.current
+    val preview = remember(item.image.id, item.image.contentUri) {
+        File(context.filesDir, "imagelearn/thumbnails/\${item.image.id}.jpg")
+            .takeIf { it.isFile && it.length() > 0L }
+            ?: Uri.parse(item.image.contentUri)
+    }
+    Card(onClick = onClick, shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(model = preview, contentDescription = item.image.displayName, modifier = Modifier.size(92.dp), contentScale = ContentScale.Crop)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(item.image.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                val dimensions = if (item.image.width != null && item.image.height != null) "\${item.image.width} × \${item.image.height}" else item.image.mimeType
+                Text(dimensions, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (item.labels.isEmpty()) "No concepts assigned" else item.labels.joinToString(" · ") { it.name }, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                Text("Split: " + item.image.datasetSplit.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                var splitMenuExpanded by remember(item.image.id) { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { splitMenuExpanded = true }, contentPadding = PaddingValues(0.dp)) { Text("Change split") }
+                    DropdownMenu(expanded = splitMenuExpanded, onDismissRequest = { splitMenuExpanded = false }) {
+                        listOf("TRAIN", "VALIDATION", "TEST").forEach { split ->
+                            DropdownMenuItem(text = { Text(split.lowercase().replaceFirstChar { it.uppercase() }) }, onClick = { splitMenuExpanded = false; onSplitChange(split) })
+                        }
+                    }
+                }
+                Text("Tap card to edit labels", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabelEditor(image: ImageAssetWithLabels, concepts: List<Concept>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
     val selected = remember(image.image.id) { mutableStateOf(image.labels.map { it.id }.toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Concepts for " + image.image.displayName) },
         text = {
             if (concepts.isEmpty()) Text("Create concepts first, then assign them to images.")
-            else LazyColumn {
-                items(concepts, key = { it.id }) { concept ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = concept.id in selected.value,
-                            onCheckedChange = { checked ->
-                                selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
-                            }
-                        )
-                        Text(concept.name)
-                    }
+            else LazyColumn { items(concepts, key = { it.id }) { concept ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = concept.id in selected.value, onCheckedChange = { checked ->
+                        selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
+                    })
+                    Text(concept.name)
                 }
-            }
+            } }
         },
         confirmButton = { Button(onClick = { onSave(selected.value) }) { Text("Save labels") } },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
-
 @Composable
-private fun DatasetStatisticsDialog(
-    images: List<ImageAssetWithLabels>,
-    concepts: List<Concept>,
-    onDismiss: () -> Unit
-) {
+private fun DatasetStatisticsDialog(images: List<ImageAssetWithLabels>, concepts: List<Concept>, onDismiss: () -> Unit) {
     val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
     val validationCount = images.count { it.image.datasetSplit == "VALIDATION" }
     val testCount = images.count { it.image.datasetSplit == "TEST" }
     val unlabelledCount = images.count { it.labels.isEmpty() }
     val labelledCount = images.size - unlabelledCount
-    val conceptCounts = concepts.map { concept ->
-        concept to images.filter { image -> image.labels.any { it.id == concept.id } }
-    }.sortedBy { it.second.size }
+    val conceptCounts = concepts.map { concept -> concept to images.filter { image -> image.labels.any { it.id == concept.id } } }.sortedBy { it.second.size }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -283,10 +408,10 @@ private fun DatasetStatisticsDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    Text("Images: ${images.size}", fontWeight = FontWeight.SemiBold)
+                    Text("Images: \${images.size}", fontWeight = FontWeight.SemiBold)
                     Text("Labelled: $labelledCount · Unlabelled: $unlabelledCount")
                     Text("Training: $trainCount · Validation: $validationCount · Test: $testCount")
-                    Text("Concepts: ${concepts.size}")
+                    Text("Concepts: \${concepts.size}")
                 }
                 item {
                     Text("Images per concept", fontWeight = FontWeight.SemiBold)
@@ -298,42 +423,24 @@ private fun DatasetStatisticsDialog(
                             Text(concept.name, maxLines = 1, modifier = Modifier.weight(1f))
                             Text(count.size.toString(), fontWeight = FontWeight.SemiBold)
                         }
-                        LinearProgressIndicator(
-                            progress = { if (images.isEmpty()) 0f else count.size.toFloat() / images.size.toFloat() },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        LinearProgressIndicator(progress = { if (images.isEmpty()) 0f else count.size.toFloat() / images.size.toFloat() }, modifier = Modifier.fillMaxWidth())
                         val trainExamples = count.count { it.image.datasetSplit == "TRAIN" }
                         val validationExamples = count.count { it.image.datasetSplit == "VALIDATION" }
                         val testExamples = count.count { it.image.datasetSplit == "TEST" }
                         Text("Train $trainExamples · Validation $validationExamples · Test $testExamples", style = MaterialTheme.typography.labelSmall)
-                        if (count.isEmpty()) {
-                            Text("No labelled examples", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                        } else if (count.size < 10) {
-                            Text("Very small sample — collect more examples before training.", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                if (conceptCounts.size >= 2) {
-                    item {
-                        val nonZero = conceptCounts.map { it.second.size }.filter { it > 0 }
-                        if (nonZero.isNotEmpty()) {
-                            val maxCount = nonZero.maxOrNull() ?: 0
-                            val minCount = nonZero.minOrNull() ?: 0
-                            val ratio = if (minCount == 0) null else maxCount.toFloat() / minCount.toFloat()
-                            Text(
-                                if (ratio == null) "Some concepts have no examples."
-                                else if (ratio >= 5f) "Large class imbalance: the most frequent concept has ${String.format("%.1f", ratio)}× as many examples as the least frequent non-empty concept."
-                                else "Largest-to-smallest non-empty concept ratio: ${String.format("%.1f", ratio)}×.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
+                        if (count.isEmpty()) Text("No labelled examples", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        else if (count.size < 10) Text("Very small sample — collect more examples before training.", style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 item {
-                    Text(
-                        "These are dataset counts, not a measure of model quality. Training readiness also depends on label accuracy, diversity and split coverage.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    val nonZero = conceptCounts.map { it.second.size }.filter { it > 0 }
+                    if (nonZero.isNotEmpty()) {
+                        val ratio = nonZero.maxOrNull()!!.toFloat() / nonZero.minOrNull()!!.toFloat()
+                        Text(if (ratio >= 5f) "Large class imbalance: largest concept has \${String.format("%.1f", ratio)}× as many examples as the smallest non-empty concept." else "Largest-to-smallest non-empty concept ratio: \${String.format("%.1f", ratio)}×.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                item {
+                    Text("These are dataset counts, not a measure of model quality. Training readiness also depends on label accuracy, diversity and split coverage.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
