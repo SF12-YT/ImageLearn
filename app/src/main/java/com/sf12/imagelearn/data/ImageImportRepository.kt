@@ -64,6 +64,26 @@ class ImageImportRepository(private val context: Context, private val dao: Image
         ImportResult(imported, duplicates, failed)
     }
 
+    suspend fun relinkImage(imageId: String, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Continue if the provider only grants temporary access.
+            }
+            val mimeType = context.contentResolver.getType(uri) ?: "image/*"
+            require(mimeType.startsWith("image/")) { "Selected file is not an image" }
+            val candidateHash = sha256(uri)
+            val stored = dao.findImageById(imageId) ?: return@withContext false
+            if (!candidateHash.equals(stored.sha256, ignoreCase = true)) return@withContext false
+            dao.updateContentUri(imageId, uri.toString())
+            thumbnails.create(imageId, uri)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun readMetadata(uri: Uri): Pair<String, Long?> {
         var name = uri.lastPathSegment ?: "image"
         var size: Long? = null
