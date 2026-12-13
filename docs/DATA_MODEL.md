@@ -1,83 +1,52 @@
-# ImageLearn — Initial Data Model
+# ImageLearn — Data Model
 
-This document defines the logical schema. Exact SQL types and migrations will be added during Milestone 1.
+This document describes the logical model and its initial Room implementation.
 
-## Entities
+## Implemented Room entities
 
-### images
-One record per unique imported image asset.
-- id: stable internal identifier.
-- content_hash: cryptographic hash used for duplicate detection.
-- original_path: managed path to the preserved original.
-- original_filename: source filename for display only.
-- mime_type, width, height, file_size.
-- imported_at, optional source metadata.
+### image_assets
+One record per unique imported image.
+- id: UUID primary key.
+- contentUri: Android content URI for the selected original.
+- sha256: unique content hash used for duplicate detection.
+- displayName, mimeType, width, height, sizeBytes.
+- importedAt: Unix epoch milliseconds.
 
-A filename is never used as recognition ground truth.
+The original is not copied or modified. Access depends on the persisted URI grant and continued availability from its provider.
 
 ### concepts
 Reusable vocabulary entries.
-- id: stable concept identifier.
-- canonical_name: preferred display/search name.
-- description: optional short disambiguation, not an image caption.
-- created_at, updated_at, active.
+- id: UUID primary key.
+- name: unique display name.
+- createdAt: Unix epoch milliseconds.
 
-### concept_aliases
-Alternative terms mapped to one concept.
-- id, concept_id, alias, locale (optional).
+Concept aliases and descriptions are planned but not implemented.
 
-Aliases support search and vocabulary management; they do not automatically imply that all terms are visually interchangeable.
-
-### image_labels
+### image_concepts
 Many-to-many relationship between images and concepts.
-- image_id, concept_id.
-- status: confirmed, rejected, or pending review.
-- source: manual, imported_ground_truth, model_suggestion, user_confirmed.
-- source_model_version (nullable).
-- confidence/similarity score (nullable).
-- created_at, reviewed_at.
+- Composite primary key: imageId, conceptId.
+- source: initially MANUAL.
+- reviewStatus: initially CONFIRMED.
+- createdAt: Unix epoch milliseconds.
 
-Only eligible confirmed labels may be used as training targets. Rejected suggestions are useful evaluation/feedback records, not positive labels.
+Foreign keys cascade when an image or concept is deleted. One image can have any number of independent concept labels.
 
-### datasets
-Named collections with a purpose:
-- id, name.
-- split: train, validation, test, or inference_only.
-- created_at, description.
+## Planned entities
 
-### dataset_members
-- dataset_id, image_id.
-- membership metadata and optional grouping key.
-
-An image must not cross train/validation/test partitions. Duplicate and near-duplicate detection should be considered before split assignment.
-
-### models
-Immutable model-version registry:
-- id, name, version.
-- architecture, encoder identifier, embedding dimension.
-- artifact path, package format.
-- created_at, parent_model_id.
-- configuration and provenance references.
-
-### training_runs
-- id, base_model_id, output_model_id.
-- dataset/split references.
-- training configuration, seed, start/end time, status.
-- metrics and artifact references.
-
-### evaluations
-- id, model_id, evaluation_dataset_id.
-- metric configuration, thresholds, aggregate metrics.
-- per-concept results and error artifact references.
-- created_at.
+- concept_aliases: alternative terms and locale.
+- datasets: named collections with train, validation, test or inference-only purpose.
+- dataset_members: image membership and split provenance.
+- models: immutable model-version registry.
+- training_runs: reproducible customisation history.
+- evaluations: frozen evaluation results and per-concept metrics.
 
 ## Important invariants
 
-1. One image can have many concepts; one concept can label many images.
-2. Concepts have stable IDs; display names may change.
-3. Model suggestions are not ground truth until reviewed.
+1. Content hashes are unique in the local image table.
+2. Concepts have stable IDs; display names may change in a future migration.
+3. Model suggestions must remain distinct from confirmed ground truth.
 4. Test data must never enter training or threshold tuning.
-5. Model versions and evaluation records are immutable once finalised.
-6. Every embedding is associated with the exact encoder and preprocessing version that produced it.
-7. Original images are not overwritten by thumbnails, normalised inputs or model outputs.
-8. Duplicate content hashes cannot be used to place identical images in different dataset splits.
+5. Every embedding is associated with the exact encoder and preprocessing version that produced it.
+6. Original images are not overwritten by thumbnails, normalised inputs or model outputs.
+7. Identical image content must not be assigned across different dataset splits.
+8. Database schema changes require explicit Room migrations once user data exists.
