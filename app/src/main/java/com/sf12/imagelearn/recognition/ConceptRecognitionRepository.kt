@@ -74,8 +74,7 @@ class ConceptRecognitionRepository(context: Context) {
             missing.map { item ->
                 async(Dispatchers.IO) {
                     indexSemaphore.withPermit {
-                        val bitmap = app.contentResolver.openInputStream(Uri.parse(item.image.contentUri))
-                            ?.use { BitmapFactory.decodeStream(it) }
+                        val bitmap = decodeBitmap(Uri.parse(item.image.contentUri))
                             ?: error("Could not open ${item.image.displayName}")
                         val vector = try { encodeImage(bitmap) } finally { bitmap.recycle() }
                         dao.saveImageEmbedding(
@@ -117,7 +116,7 @@ class ConceptRecognitionRepository(context: Context) {
         val names = concepts.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
         require(names.isNotEmpty()) { "Create at least one concept before recognition." }
         ensureModelFiles()
-        val bitmap = app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        val bitmap = decodeBitmap(uri)
             ?: error("The selected image could not be opened.")
         try {
             val imageVector = encodeImage(bitmap)
@@ -125,6 +124,16 @@ class ConceptRecognitionRepository(context: Context) {
             names.mapIndexed { index, name -> ConceptMatch(name, cosine(imageVector, vectors[index])) }
                 .sortedByDescending { it.similarity }
         } finally { bitmap.recycle() }
+    }
+
+    private fun decodeBitmap(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: return null
+        var sample = 1
+        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+        return app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
     }
 
     private fun encodeImage(bitmap: Bitmap): FloatArray {
