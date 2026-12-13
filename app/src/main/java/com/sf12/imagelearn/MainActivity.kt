@@ -81,9 +81,9 @@ private fun ImageLearnApp() {
             scope.launch {
                 try {
                     val result = withContext(Dispatchers.IO) { exporter.export(destination) }
-                    status = "Exported \${result.imageCount} images, \${result.conceptCount} concepts and \${result.labelCount} labels."
+                    status = "Exported ${result.imageCount} images, ${result.conceptCount} concepts and ${result.labelCount} labels."
                 } catch (error: Exception) {
-                    status = "Export failed: \${error.message ?: "could not create dataset archive"}"
+                    status = "Export failed: ${error.message ?: "could not create dataset archive"}"
                 }
             }
         }
@@ -91,10 +91,10 @@ private fun ImageLearnApp() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected: List<Uri> ->
         if (selected.isNotEmpty()) {
-            status = "Importing \${selected.size} image(s)…"
+            status = "Importing ${selected.size} image(s)…"
             scope.launch {
                 val result = importer.importUris(selected)
-                status = "Imported \${result.imported} · duplicates \${result.duplicates} · failed \${result.failed}"
+                status = "Imported ${result.imported} · duplicates ${result.duplicates} · failed ${result.failed}"
             }
         }
     }
@@ -161,7 +161,7 @@ private fun ImageLearnApp() {
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Your dataset", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("\${images.size} images", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${images.size} images", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,13 +311,13 @@ private fun RecognitionDialog(
                 } else if (error != null) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    Text("\${results.size} suggested labels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${results.size} suggested labels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(results, key = { it.label }) { suggestion ->
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(suggestion.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                    Text("\${(suggestion.confidence * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text("${(suggestion.confidence * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                                 LinearProgressIndicator(
                                     progress = { suggestion.confidence },
@@ -342,7 +342,7 @@ private fun RecognitionDialog(
 private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
     val context = LocalContext.current
     val preview = remember(item.image.id, item.image.contentUri) {
-        File(context.filesDir, "imagelearn/thumbnails/\${item.image.id}.jpg")
+        File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
             .takeIf { it.isFile && it.length() > 0L }
             ?: Uri.parse(item.image.contentUri)
     }
@@ -351,7 +351,7 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: 
             AsyncImage(model = preview, contentDescription = item.image.displayName, modifier = Modifier.size(92.dp), contentScale = ContentScale.Crop)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(item.image.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                val dimensions = if (item.image.width != null && item.image.height != null) "\${item.image.width} × \${item.image.height}" else item.image.mimeType
+                val dimensions = if (item.image.width != null && item.image.height != null) "${item.image.width} × ${item.image.height}" else item.image.mimeType
                 Text(dimensions, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (item.labels.isEmpty()) "No concepts assigned" else item.labels.joinToString(" · ") { it.name }, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                 Text("Split: " + item.image.datasetSplit.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -408,10 +408,10 @@ private fun DatasetStatisticsDialog(images: List<ImageAssetWithLabels>, concepts
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    Text("Images: \${images.size}", fontWeight = FontWeight.SemiBold)
+                    Text("Images: ${images.size}", fontWeight = FontWeight.SemiBold)
                     Text("Labelled: $labelledCount · Unlabelled: $unlabelledCount")
                     Text("Training: $trainCount · Validation: $validationCount · Test: $testCount")
-                    Text("Concepts: \${concepts.size}")
+                    Text("Concepts: ${concepts.size}")
                 }
                 item {
                     Text("Images per concept", fontWeight = FontWeight.SemiBold)
@@ -436,7 +436,7 @@ private fun DatasetStatisticsDialog(images: List<ImageAssetWithLabels>, concepts
                     val nonZero = conceptCounts.map { it.second.size }.filter { it > 0 }
                     if (nonZero.isNotEmpty()) {
                         val ratio = nonZero.maxOrNull()!!.toFloat() / nonZero.minOrNull()!!.toFloat()
-                        Text(if (ratio >= 5f) "Large class imbalance: largest concept has \${String.format("%.1f", ratio)}× as many examples as the smallest non-empty concept." else "Largest-to-smallest non-empty concept ratio: \${String.format("%.1f", ratio)}×.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (ratio >= 5f) "Large class imbalance: largest concept has ${String.format("%.1f", ratio)}× as many examples as the smallest non-empty concept." else "Largest-to-smallest non-empty concept ratio: ${String.format("%.1f", ratio)}×.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 item {
