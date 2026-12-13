@@ -40,9 +40,10 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                     duplicates++
                     continue
                 }
+                val imageId = UUID.randomUUID().toString()
                 dao.insertImage(
                     ImageAsset(
-                        id = UUID.randomUUID().toString(),
+                        id = imageId,
                         contentUri = uri.toString(),
                         sha256 = hash,
                         displayName = metadata.first,
