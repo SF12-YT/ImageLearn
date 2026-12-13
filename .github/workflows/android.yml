@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   assemble:
@@ -52,10 +52,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease
-      - name: Upload signed release APK
-        if: steps.signing.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+      - name: Publish APKs as a GitHub prerelease
+        if: github.event_name != 'pull_request' && steps.signing.outputs.configured == 'true'
+        uses: softprops/action-gh-release@v2
         with:
-          name: imagelearn-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          tag_name: apk-build-${{ github.run_number }}
+          name: ImageLearn APK build ${{ github.run_number }}
+          prerelease: true
+          draft: false
+          generate_release_notes: false
+          files: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
