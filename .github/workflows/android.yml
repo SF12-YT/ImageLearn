@@ -52,6 +52,16 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease
+      - name: Upload APKs for direct chat delivery
+        if: always() && steps.signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagelearn-apk-build-${{ github.run_number }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: Publish APKs as a GitHub prerelease
         if: github.event_name != 'pull_request' && steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
