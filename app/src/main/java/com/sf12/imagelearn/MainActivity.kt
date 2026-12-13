@@ -47,6 +47,7 @@ private fun ImageLearnApp() {
     var conceptName by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<ImageAssetWithLabels?>(null) }
     var relinkTargetId by remember { mutableStateOf<String?>(null) }
+    var showStatistics by remember { mutableStateOf(false) }
 
     val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val imageId = relinkTargetId
@@ -80,6 +81,7 @@ private fun ImageLearnApp() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { picker.launch(arrayOf("image/*")) }) { Text("Import images") }
                     OutlinedButton(onClick = { showNewConcept = true }) { Text("New concept") }
+                    OutlinedButton(onClick = { showStatistics = true }) { Text("Statistics") }
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 Text(images.size.toString() + " images · " + concepts.size + " concepts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -99,6 +101,14 @@ private fun ImageLearnApp() {
                 }
             }
         }
+    }
+
+    if (showStatistics) {
+        DatasetStatisticsDialog(
+            images = images,
+            concepts = concepts,
+            onDismiss = { showStatistics = false }
+        )
     }
 
     if (showNewConcept) {
@@ -232,5 +242,81 @@ private fun LabelEditor(
         },
         confirmButton = { Button(onClick = { onSave(selected.value) }) { Text("Save labels") } },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+
+@Composable
+private fun DatasetStatisticsDialog(
+    images: List<ImageAssetWithLabels>,
+    concepts: List<Concept>,
+    onDismiss: () -> Unit
+) {
+    val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
+    val validationCount = images.count { it.image.datasetSplit == "VALIDATION" }
+    val testCount = images.count { it.image.datasetSplit == "TEST" }
+    val unlabelledCount = images.count { it.labels.isEmpty() }
+    val labelledCount = images.size - unlabelledCount
+    val conceptCounts = concepts.map { concept ->
+        concept to images.count { image -> image.labels.any { it.id == concept.id } }
+    }.sortedBy { it.second }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Dataset statistics") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("Images: ${images.size}", fontWeight = FontWeight.SemiBold)
+                    Text("Labelled: $labelledCount · Unlabelled: $unlabelledCount")
+                    Text("Training: $trainCount · Validation: $validationCount · Test: $testCount")
+                    Text("Concepts: ${concepts.size}")
+                }
+                item {
+                    Text("Images per concept", fontWeight = FontWeight.SemiBold)
+                    Text("Counts include each image once per concept. An image may contribute to several concepts.")
+                }
+                items(conceptCounts, key = { it.first.id }) { (concept, count) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(concept.name, maxLines = 1, modifier = Modifier.weight(1f))
+                            Text(count.toString(), fontWeight = FontWeight.SemiBold)
+                        }
+                        LinearProgressIndicator(
+                            progress = { if (images.isEmpty()) 0f else count.toFloat() / images.size.toFloat() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (count == 0) {
+                            Text("No labelled examples", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        } else if (count < 10) {
+                            Text("Very small sample — collect more examples before training.", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                if (conceptCounts.size >= 2) {
+                    item {
+                        val nonZero = conceptCounts.map { it.second }.filter { it > 0 }
+                        if (nonZero.isNotEmpty()) {
+                            val maxCount = nonZero.maxOrNull() ?: 0
+                            val minCount = nonZero.minOrNull() ?: 0
+                            val ratio = if (minCount == 0) null else maxCount.toFloat() / minCount.toFloat()
+                            Text(
+                                if (ratio == null) "Some concepts have no examples."
+                                else if (ratio >= 5f) "Large class imbalance: the most frequent concept has ${String.format("%.1f", ratio)}× as many examples as the least frequent non-empty concept."
+                                else "Largest-to-smallest non-empty concept ratio: ${String.format("%.1f", ratio)}×.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        "These are dataset counts, not a measure of model quality. Training readiness also depends on label accuracy, diversity and split coverage.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
