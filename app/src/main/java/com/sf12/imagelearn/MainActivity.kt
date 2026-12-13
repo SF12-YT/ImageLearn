@@ -61,6 +61,14 @@ private fun ImageLearnApp() {
     var recognitionResults by remember { mutableStateOf<List<ConceptMatch>>(emptyList()) }
     var recognitionLoading by remember { mutableStateOf(false) }
     var recognitionError by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<com.sf12.imagelearn.recognition.ImageSearchMatch>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchProgress by remember { mutableStateOf<com.sf12.imagelearn.recognition.IndexProgress?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedImageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchAssignment by remember { mutableStateOf(false) }
+    var showConceptManager by remember { mutableStateOf(false) }
 
     val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val imageId = relinkTargetId
@@ -156,10 +164,47 @@ private fun ImageLearnApp() {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Search your gallery") },
+                            placeholder = { Text("e.g. forest, Selena, insects") }
+                        )
                         Button(
+                            onClick = {
+                                searchLoading = true
+                                searchResults = emptyList()
+                                searchProgress = null
+                                scope.launch {
+                                    try {
+                                        searchResults = recogniser.searchGallery(searchQuery, dao, images) { progress ->
+                                            searchProgress = progress
+                                        }
+                                    } catch (error: Exception) {
+                                        status = "Search failed: ${error.message ?: "unknown error"}"
+                                    } finally { searchLoading = false }
+                                }
+                            },
+                            enabled = searchQuery.isNotBlank() && !searchLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (searchLoading) "Indexing and searching…" else "Search gallery") }
+                        if (searchLoading) {
+                            LinearProgressIndicator(
+                                progress = { searchProgress?.let { if (it.total == 0) 0f else it.completed.toFloat() / it.total } ?: 0f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                searchProgress?.let { "Indexing images: ${it.completed} / ${it.total}" } ?: "Preparing MobileCLIP2…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        OutlinedButton(
                             onClick = { recognitionPicker.launch(arrayOf("image/*")) },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Compare image with concepts") }
+                        ) { Text("Compare one image with concepts") }
                     }
                 }
 
@@ -174,8 +219,19 @@ private fun ImageLearnApp() {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { showStatistics = true }, modifier = Modifier.weight(1f)) { Text("Statistics") }
-                    OutlinedButton(onClick = { exportPicker.launch("ImageLearn-dataset.zip") }, modifier = Modifier.weight(1f)) { Text("Backup ZIP") }
+                    OutlinedButton(onClick = { showConceptManager = true }, modifier = Modifier.weight(1f)) { Text("Manage concepts") }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { selectionMode = !selectionMode; selectedImageIds = emptySet() }, modifier = Modifier.weight(1f)) {
+                        Text(if (selectionMode) "Cancel selection" else "Select images")
+                    }
+                    Button(
+                        onClick = { showBatchAssignment = true },
+                        enabled = selectedImageIds.isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Assign concepts (${selectedImageIds.size})") }
+                }
+                OutlinedButton(onClick = { exportPicker.launch("ImageLearn-dataset.zip") }, modifier = Modifier.fillMaxWidth()) { Text("Backup ZIP") }
 
                 val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
                 val validationCount = images.count { it.image.datasetSplit == "VALIDATION" }
@@ -202,7 +258,12 @@ private fun ImageLearnApp() {
                                 item = item,
                                 onClick = { selectedImage = item },
                                 onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) },
-                                onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } }
+                                onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } },
+                                selectionMode = selectionMode,
+                                selected = item.image.id in selectedImageIds,
+                                onSelectionChange = { checked ->
+                                    selectedImageIds = if (checked) selectedImageIds + item.image.id else selectedImageIds - item.image.id
+                                }
                             )
                         }
                     }
@@ -227,6 +288,48 @@ private fun ImageLearnApp() {
 
     if (showStatistics) {
         DatasetStatisticsDialog(images = images, concepts = concepts, onDismiss = { showStatistics = false })
+    }
+    if (showConceptManager) {
+        ConceptManagementDialog(
+            concepts = concepts,
+            onRename = { conceptId, newName ->
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { dao.renameConcept(conceptId, newName) }
+                        status = "Concept renamed."
+                    } catch (error: Exception) {
+                        status = "Rename failed: ${error.message ?: "name may already exist"}"
+                    }
+                }
+            },
+            onDismiss = { showConceptManager = false }
+        )
+    }
+    if (showBatchAssignment) {
+        BatchConceptAssignmentDialog(
+            selectedCount = selectedImageIds.size,
+            concepts = concepts,
+            onDismiss = { showBatchAssignment = false },
+            onSave = { conceptIds ->
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val now = System.currentTimeMillis()
+                            val refs = selectedImageIds.flatMap { imageId ->
+                                conceptIds.map { conceptId -> ImageConceptCrossRef(imageId, conceptId, "MANUAL", "CONFIRMED", now) }
+                            }
+                            dao.replaceLabelsForImages(selectedImageIds.toList(), refs)
+                        }
+                        status = "Updated concepts for ${selectedImageIds.size} images."
+                        selectedImageIds = emptySet()
+                        selectionMode = false
+                        showBatchAssignment = false
+                    } catch (error: Exception) {
+                        status = "Batch assignment failed: ${error.message}"
+                    }
+                }
+            }
+        )
     }
 
     if (showNewConcept) {
@@ -315,13 +418,13 @@ private fun RecognitionDialog(
                 } else if (error != null) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    Text("${results.size} ranked concept matches", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${results.size} ranked concept matches · similarity %", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(results, key = { it.concept }) { suggestion ->
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(suggestion.concept, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                    Text(String.format(java.util.Locale.US, "%.3f", suggestion.similarity), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text("${(((suggestion.similarity + 1f) / 2f) * 100f).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                                 LinearProgressIndicator(
                                     progress = { ((suggestion.similarity + 1f) / 2f).coerceIn(0f, 1f) },
@@ -332,7 +435,7 @@ private fun RecognitionDialog(
                     }
                 }
                 Text(
-                    "Similarity scores rank your existing concepts; they are not probabilities. Nothing is saved or labelled automatically.",
+                    "Similarity percentages are ranking indicators, not probabilities. Nothing is saved or labelled automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -343,7 +446,15 @@ private fun RecognitionDialog(
 }
 
 @Composable
-private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
+private fun ImageRow(
+    item: ImageAssetWithLabels,
+    onClick: () -> Unit,
+    onRelink: () -> Unit,
+    onSplitChange: (String) -> Unit,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onSelectionChange: (Boolean) -> Unit
+) {
     val context = LocalContext.current
     val preview = remember(item.image.id, item.image.contentUri) {
         File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
@@ -351,7 +462,8 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: 
             ?: Uri.parse(item.image.contentUri)
     }
     Card(onClick = onClick, shape = RoundedCornerShape(16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selectionMode) Checkbox(checked = selected, onCheckedChange = onSelectionChange)
             AsyncImage(model = preview, contentDescription = item.image.displayName, modifier = Modifier.size(92.dp), contentScale = ContentScale.Crop)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(item.image.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2)
@@ -369,7 +481,7 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: 
                     }
                 }
                 Text("Tap card to edit labels", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original") }
+                if (!selectionMode) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original") }
             }
         }
     }
@@ -394,6 +506,83 @@ private fun LabelEditor(image: ImageAssetWithLabels, concepts: List<Concept>, on
         },
         confirmButton = { Button(onClick = { onSave(selected.value) }) { Text("Save labels") } },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+
+@Composable
+private fun ConceptManagementDialog(
+    concepts: List<Concept>,
+    onRename: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editing by remember { mutableStateOf<Concept?>(null) }
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manage concepts") },
+        text = {
+            LazyColumn {
+                items(concepts, key = { it.id }) { concept ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(concept.name, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { editing = concept; name = concept.name }) { Text("Rename") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+    if (editing != null) {
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Rename concept") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("New name") }) },
+            confirmButton = {
+                Button(onClick = {
+                    val value = name.trim()
+                    if (value.isNotEmpty()) {
+                        onRename(editing!!.id, value)
+                        editing = null
+                    }
+                }, enabled = name.isNotBlank()) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun BatchConceptAssignmentDialog(
+    selectedCount: Int,
+    concepts: List<Concept>,
+    onDismiss: () -> Unit,
+    onSave: (Set<String>) -> Unit
+) {
+    val selected = remember { mutableStateOf<Set<String>>(emptySet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Assign concepts") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Apply the selected concepts to $selectedCount images. Existing assignments on those images will be replaced.")
+                if (concepts.isEmpty()) Text("Create a concept first.")
+                else LazyColumn {
+                    items(concepts, key = { it.id }) { concept ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = concept.id in selected.value, onCheckedChange = { checked ->
+                                selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
+                            })
+                            Text(concept.name)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selected.value) }, enabled = selected.value.isNotEmpty()) { Text("Apply to images") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
