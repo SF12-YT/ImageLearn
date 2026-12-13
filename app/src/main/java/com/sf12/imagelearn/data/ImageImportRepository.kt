@@ -27,8 +27,10 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                 val mimeType = context.contentResolver.getType(uri) ?: "image/*"
                 require(mimeType.startsWith("image/")) { "Selected file is not an image" }
                 val bounds = readBounds(uri)
-                require(bounds.first != null && bounds.second != null) { "Image format could not be decoded" }
-                require(bounds.first.toLong() * bounds.second.toLong() <= MAX_PIXEL_COUNT) {
+                val width = bounds.first
+                val height = bounds.second
+                require(width != null && height != null) { "Image format could not be decoded" }
+                require(width.toLong() * height.toLong() <= MAX_PIXEL_COUNT) {
                     "Image dimensions exceed the import safety limit"
                 }
                 val metadata = readMetadata(uri)
@@ -44,8 +46,8 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                         sha256 = hash,
                         displayName = metadata.first,
                         mimeType = mimeType,
-                        width = bounds.first,
-                        height = bounds.second,
+                        width = width,
+                        height = height,
                         sizeBytes = metadata.second,
                         importedAt = System.currentTimeMillis()
                     )
