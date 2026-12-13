@@ -1,0 +1,88 @@
+package com.sf12.imagelearn.data
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.security.MessageDigest
+import java.util.UUID
+
+data class ImportResult(val imported: Int, val duplicates: Int, val failed: Int)
+
+class ImageImportRepository(private val context: Context, private val dao: ImageLearnDao) {
+    suspend fun importUris(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
+        var imported = 0
+        var duplicates = 0
+        var failed = 0
+        for (uri in uris) {
+            try {
+                try {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                    // Some document providers grant temporary access only.
+                }
+                val nameAndSize = readMetadata(uri)
+                val hash = sha256(uri)
+                if (dao.findImageByHash(hash) != null) {
+                    duplicates++
+                    continue
+                }
+                val bounds = readBounds(uri)
+                dao.insertImage(
+                    ImageAsset(
+                        id = UUID.randomUUID().toString(),
+                        contentUri = uri.toString(),
+                        sha256 = hash,
+                        displayName = nameAndSize.first,
+                        mimeType = context.contentResolver.getType(uri) ?: "image/*",
+                        width = bounds.first,
+                        height = bounds.second,
+                        sizeBytes = nameAndSize.second,
+                        importedAt = System.currentTimeMillis()
+                    )
+                )
+                imported++
+            } catch (_: Exception) {
+                failed++
+            }
+        }
+        ImportResult(imported, duplicates, failed)
+    }
+
+    private fun readMetadata(uri: Uri): Pair<String, Long?> {
+        var name = uri.lastPathSegment ?: "image"
+        var size: Long? = null
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val ni = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val si = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (ni >= 0) name = cursor.getString(ni) ?: name
+                    if (si >= 0 && !cursor.isNull(si)) size = cursor.getLong(si)
+                }
+            }
+        return name to size
+    }
+
+    private fun sha256(uri: Uri): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        } ?: throw IllegalArgumentException("Could not open selected image")
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readBounds(uri: Uri): Pair<Int?, Int?> {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        return options.outWidth.takeIf { it > 0 } to options.outHeight.takeIf { it > 0 }
+    }
+}
