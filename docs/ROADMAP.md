@@ -27,6 +27,7 @@
 - [x] Add persistent per-image train/validation/test split management.
 - [ ] Add database migration tests and automated round-trip tests for the dataset archive format.
 - [x] Add user-controlled, verified dataset ZIP backup/export.
+- [x] Stage completed ZIP backups in app cache and publish only after archive creation and image-hash verification finish.
 
 **Exit criteria:** A user can import a collection from Android storage, label images with reusable individual concepts, close/reopen the app, and retrieve the same dataset without losing originals or label provenance.
 
