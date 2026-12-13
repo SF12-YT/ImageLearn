@@ -6,6 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -27,10 +29,9 @@ class DatasetExportRepository(
         val refsByImage = labelRefs.groupBy { it.imageId }
         val conceptById = concepts.associateBy { it.id }
 
-        val output = context.contentResolver.openOutputStream(destination, "w")
-            ?: throw IllegalStateException("Could not open the selected export destination")
-
-        ZipOutputStream(BufferedOutputStream(output)).use { zip ->
+        val temporaryArchive = File.createTempFile("imagelearn-export-", ".zip", context.cacheDir)
+        try {
+        ZipOutputStream(BufferedOutputStream(temporaryArchive.outputStream())).use { zip ->
             val imageManifest = JSONArray()
             for (item in images) {
                 val image = item.image
@@ -117,6 +118,16 @@ class DatasetExportRepository(
             zip.closeEntry()
         }
 
+        val output = context.contentResolver.openOutputStream(destination, "w")
+            ?: throw IllegalStateException("Could not open the selected export destination")
+        output.use { destinationStream ->
+            FileInputStream(temporaryArchive).buffered().use { source ->
+                source.copyTo(destinationStream, 64 * 1024)
+            }
+        }
         return DatasetExportResult(images.size, concepts.size, labelRefs.size)
+        } finally {
+            temporaryArchive.delete()
+        }
     }
 }
