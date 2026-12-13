@@ -133,13 +133,25 @@ class ConceptRecognitionRepository(context: Context) {
     }
 
     private fun decodeBitmap(uri: Uri): Bitmap? {
+        // Dataset previews are cached as local files, while Android's document picker
+        // returns content:// URIs. Read each URI using the matching access mechanism.
+        fun decode(options: BitmapFactory.Options): Bitmap? = when (uri.scheme) {
+            "file" -> uri.path?.let { path ->
+                File(path).inputStream().use { BitmapFactory.decodeStream(it, null, options) }
+            }
+            else -> app.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: return null
+        decode(bounds) ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
         var sample = 1
         while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
-        return app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        return decode(options)
     }
 
     private fun encodeImage(bitmap: Bitmap): FloatArray {
