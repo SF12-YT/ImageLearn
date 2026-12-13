@@ -32,6 +32,7 @@ import coil3.compose.AsyncImage
 import com.sf12.imagelearn.data.*
 import com.sf12.imagelearn.recognition.ConceptRecognitionRepository
 import com.sf12.imagelearn.recognition.ConceptMatch
+import com.sf12.imagelearn.recognition.ConceptEvaluationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +81,7 @@ private fun ImageLearnApp() {
     var showNewConcept by remember { mutableStateOf(false) }
     var conceptName by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<ImageAssetWithLabels?>(null) }
+    var selectedImageFeedback by remember { mutableStateOf<List<ConceptFeedback>>(emptyList()) }
     var relinkTargetId by remember { mutableStateOf<String?>(null) }
     var showStatistics by remember { mutableStateOf(false) }
     var recognitionUri by remember { mutableStateOf<Uri?>(null) }
@@ -95,6 +97,11 @@ private fun ImageLearnApp() {
     var selectedImageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchAssignment by remember { mutableStateOf(false) }
     var showConceptManager by remember { mutableStateOf(false) }
+    var showEvaluation by remember { mutableStateOf(false) }
+    var evaluationLoading by remember { mutableStateOf(false) }
+    var evaluationResults by remember { mutableStateOf<List<ConceptEvaluationResult>?>(null) }
+    var evaluationError by remember { mutableStateOf<String?>(null) }
+    var evaluationProgress by remember { mutableStateOf<com.sf12.imagelearn.recognition.IndexProgress?>(null) }
 
     val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         val imageId = relinkTargetId
@@ -157,6 +164,26 @@ private fun ImageLearnApp() {
                 } finally {
                     recognitionLoading = false
                 }
+            }
+        }
+    }
+
+    fun startConceptEvaluation() {
+        showEvaluation = true
+        evaluationLoading = true
+        evaluationResults = null
+        evaluationError = null
+        evaluationProgress = null
+        scope.launch {
+            try {
+                val feedback = withContext(Dispatchers.IO) { dao.getAllConceptFeedback() }
+                evaluationResults = recogniser.evaluateConcepts(dao, images, concepts, feedback) { progress ->
+                    evaluationProgress = progress
+                }
+            } catch (error: Exception) {
+                evaluationError = error.message ?: "Evaluation failed."
+            } finally {
+                evaluationLoading = false
             }
         }
     }
@@ -247,9 +274,10 @@ private fun ImageLearnApp() {
                     Button(onClick = { picker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Text("Import images") }
                     OutlinedButton(onClick = { showNewConcept = true }, modifier = Modifier.weight(1f)) { Text("New concept") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showStatistics = true }, modifier = Modifier.weight(1f)) { Text("Statistics") }
-                    OutlinedButton(onClick = { showConceptManager = true }, modifier = Modifier.weight(1f)) { Text("Manage concepts") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { showStatistics = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Statistics") }
+                    OutlinedButton(onClick = { startConceptEvaluation() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Evaluate") }
+                    OutlinedButton(onClick = { showConceptManager = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Concepts") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { selectionMode = !selectionMode; selectedImageIds = emptySet() }, modifier = Modifier.weight(1f)) {
@@ -312,7 +340,14 @@ private fun ImageLearnApp() {
                         items(images, key = { it.image.id }) { item ->
                             ImageRow(
                                 item = item,
-                                onClick = { selectedImage = item },
+                                onClick = {
+                                    scope.launch {
+                                        selectedImageFeedback = withContext(Dispatchers.IO) {
+                                            dao.getConceptFeedbackForImage(item.image.id)
+                                        }
+                                        selectedImage = item
+                                    }
+                                },
                                 onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) },
                                 onSplitChange = { split -> scope.launch { withContext(Dispatchers.IO) { dao.updateDatasetSplit(item.image.id, split) } } },
                                 selectionMode = selectionMode,
@@ -386,6 +421,16 @@ private fun ImageLearnApp() {
     if (showStatistics) {
         DatasetStatisticsDialog(images = images, concepts = concepts, onDismiss = { showStatistics = false })
     }
+    if (showEvaluation) {
+        ConceptEvaluationDialog(
+            results = evaluationResults,
+            loading = evaluationLoading,
+            error = evaluationError,
+            progress = evaluationProgress,
+            onRefresh = { startConceptEvaluation() },
+            onDismiss = { showEvaluation = false }
+        )
+    }
     if (showConceptManager) {
         ConceptManagementDialog(
             concepts = concepts,
@@ -430,26 +475,58 @@ private fun ImageLearnApp() {
     }
 
     if (showNewConcept) {
+        val matchingConcepts = concepts.filter { concept ->
+            conceptName.isNotBlank() && concept.name.contains(conceptName.trim(), ignoreCase = true)
+        }.take(8)
+        val exactConceptExists = concepts.any { it.name.equals(conceptName.trim(), ignoreCase = true) }
         AlertDialog(
             onDismissRequest = { showNewConcept = false },
             title = { Text("Create concept") },
             text = {
-                OutlinedTextField(value = conceptName, onValueChange = { conceptName = it }, label = { Text("Concept name") }, singleLine = true)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = conceptName,
+                        onValueChange = { conceptName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Search existing concepts or enter a new one") },
+                        singleLine = true
+                    )
+                    if (conceptName.isNotBlank()) {
+                        Text(
+                            if (exactConceptExists) "This concept already exists."
+                            else if (matchingConcepts.isNotEmpty()) "Similar existing concepts"
+                            else "No matching concept found.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        matchingConcepts.forEach { match ->
+                            TextButton(
+                                onClick = { conceptName = match.name },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) { Text(match.name) }
+                        }
+                    }
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    val name = conceptName.trim()
-                    if (name.isNotEmpty()) scope.launch {
-                        withContext(Dispatchers.IO) {
-                            if (concepts.none { it.name.equals(name, ignoreCase = true) }) {
-                                dao.insertConcept(Concept(UUID.randomUUID().toString(), name, System.currentTimeMillis()))
+                Button(
+                    onClick = {
+                        val name = conceptName.trim()
+                        if (name.isNotEmpty() && !exactConceptExists) scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    dao.insertConcept(Concept(UUID.randomUUID().toString(), name, System.currentTimeMillis()))
+                                }
+                                status = "Concept saved: " + name
+                                conceptName = ""
+                                showNewConcept = false
+                            } catch (error: Exception) {
+                                status = "Concept creation failed: ${error.message ?: "name may already exist"}"
                             }
                         }
-                        status = "Concept saved: " + name
-                        conceptName = ""
-                        showNewConcept = false
-                    }
-                }) { Text("Save") }
+                    },
+                    enabled = conceptName.isNotBlank() && !exactConceptExists
+                ) { Text("Save") }
             },
             dismissButton = { OutlinedButton(onClick = { showNewConcept = false }) { Text("Cancel") } }
         )
@@ -459,17 +536,25 @@ private fun ImageLearnApp() {
         LabelEditor(
             image = image,
             concepts = concepts,
+            feedback = selectedImageFeedback,
             onDismiss = { selectedImage = null },
-            onSave = { ids ->
+            onSave = { positiveIds, negativeIds ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         val now = System.currentTimeMillis()
-                        dao.replaceLabels(image.image.id, ids.map { id ->
+                        dao.replaceLabels(image.image.id, positiveIds.map { id ->
                             ImageConceptCrossRef(image.image.id, id, "MANUAL", "CONFIRMED", now)
                         })
+                        val annotations = (positiveIds.map { id ->
+                            ConceptFeedback(image.image.id, id, true, now)
+                        } + negativeIds.map { id ->
+                            ConceptFeedback(image.image.id, id, false, now)
+                        })
+                        dao.replaceConceptFeedback(image.image.id, annotations)
                     }
                     selectedImage = null
-                    status = "Labels updated."
+                    selectedImageFeedback = emptyList()
+                    status = "Concept annotations updated."
                 }
             }
         )
@@ -654,23 +739,94 @@ private fun ImageRow(
 }
 
 @Composable
-private fun LabelEditor(image: ImageAssetWithLabels, concepts: List<Concept>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
-    val selected = remember(image.image.id) { mutableStateOf(image.labels.map { it.id }.toSet()) }
+private fun LabelEditor(
+    image: ImageAssetWithLabels,
+    concepts: List<Concept>,
+    feedback: List<ConceptFeedback>,
+    onDismiss: () -> Unit,
+    onSave: (Set<String>, Set<String>) -> Unit
+) {
+    val states = remember(image.image.id, concepts, feedback) {
+        mutableStateMapOf<String, String>().apply {
+            val recorded = feedback.associate { it.conceptId to it.isPositive }
+            concepts.forEach { concept ->
+                this[concept.id] = when (recorded[concept.id]) {
+                    true -> "PRESENT"
+                    false -> "ABSENT"
+                    null -> if (image.labels.any { it.id == concept.id }) "PRESENT" else "UNMARKED"
+                }
+            }
+        }
+    }
+    var query by remember(image.image.id) { mutableStateOf("") }
+    var expandedConceptId by remember(image.image.id) { mutableStateOf<String?>(null) }
+    val filteredConcepts = remember(concepts, query) {
+        if (query.isBlank()) concepts
+        else concepts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Concepts for " + image.image.displayName) },
         text = {
-            if (concepts.isEmpty()) Text("Create concepts first, then assign them to images.")
-            else LazyColumn { items(concepts, key = { it.id }) { concept ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = concept.id in selected.value, onCheckedChange = { checked ->
-                        selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
-                    })
-                    Text(concept.name)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search concepts") }
+                )
+                Text("Present = positive example · Not present = negative example · Unmarked = ignored", style = MaterialTheme.typography.labelSmall)
+                if (filteredConcepts.isEmpty()) {
+                    Text("No concepts match that search.")
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(filteredConcepts, key = { it.id }) { concept ->
+                            val state = states[concept.id] ?: "UNMARKED"
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(concept.name, modifier = Modifier.weight(1f), maxLines = 2)
+                                Box {
+                                    TextButton(onClick = { expandedConceptId = concept.id }) {
+                                        Text(
+                                            when (state) {
+                                                "PRESENT" -> "Present"
+                                                "ABSENT" -> "Not present"
+                                                else -> "Unmarked"
+                                            }
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = expandedConceptId == concept.id,
+                                        onDismissRequest = { expandedConceptId = null }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Present") },
+                                            onClick = { states[concept.id] = "PRESENT"; expandedConceptId = null }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Not present") },
+                                            onClick = { states[concept.id] = "ABSENT"; expandedConceptId = null }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Unmarked") },
+                                            onClick = { states[concept.id] = "UNMARKED"; expandedConceptId = null }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            } }
+            }
         },
-        confirmButton = { Button(onClick = { onSave(selected.value) }) { Text("Save labels") } },
+        confirmButton = {
+            Button(onClick = {
+                val positive = states.filterValues { it == "PRESENT" }.keys.toSet()
+                val negative = states.filterValues { it == "ABSENT" }.keys.toSet()
+                onSave(positive, negative)
+            }) { Text("Save annotations") }
+        },
         dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
@@ -684,15 +840,30 @@ private fun ConceptManagementDialog(
 ) {
     var editing by remember { mutableStateOf<Concept?>(null) }
     var name by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val filteredConcepts = remember(concepts, query) {
+        if (query.isBlank()) concepts
+        else concepts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Manage concepts") },
         text = {
-            LazyColumn {
-                items(concepts, key = { it.id }) { concept ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(concept.name, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { editing = concept; name = concept.name }) { Text("Rename") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search concepts") }
+                )
+                Text("${filteredConcepts.size} of ${concepts.size} concepts", style = MaterialTheme.typography.labelSmall)
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(filteredConcepts, key = { it.id }) { concept ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(concept.name, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { editing = concept; name = concept.name }) { Text("Rename") }
+                        }
                     }
                 }
             }
@@ -726,15 +897,27 @@ private fun BatchConceptAssignmentDialog(
     onSave: (Set<String>) -> Unit
 ) {
     val selected = remember { mutableStateOf<Set<String>>(emptySet()) }
+    var query by remember { mutableStateOf("") }
+    val filteredConcepts = remember(concepts, query) {
+        if (query.isBlank()) concepts
+        else concepts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Assign concepts") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Apply the selected concepts to $selectedCount images. Existing assignments on those images will be replaced.")
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search concepts") }
+                )
                 if (concepts.isEmpty()) Text("Create a concept first.")
-                else LazyColumn {
-                    items(concepts, key = { it.id }) { concept ->
+                else LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(filteredConcepts, key = { it.id }) { concept ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = concept.id in selected.value, onCheckedChange = { checked ->
                                 selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
@@ -805,4 +988,86 @@ private fun DatasetStatisticsDialog(images: List<ImageAssetWithLabels>, concepts
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+}
+
+@Composable
+private fun ConceptEvaluationDialog(
+    results: List<ConceptEvaluationResult>?,
+    loading: Boolean,
+    error: String?,
+    progress: com.sf12.imagelearn.recognition.IndexProgress?,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(16.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Concept evaluation", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("MobileCLIP2 · validation-calibrated · held-out test", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+                Text(
+                    "Thresholds are selected using Validation examples only. Precision, recall and F1 are measured on Test examples. Unmarked pairs are excluded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (loading) {
+                    LinearProgressIndicator(
+                        progress = { progress?.let { if (it.total == 0) 0f else it.completed.toFloat() / it.total } ?: 0f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        progress?.let { "Preparing labelled image embeddings: ${it.completed} / ${it.total}" }
+                            ?: "Preparing MobileCLIP2 evaluation…",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!loading && results.isNullOrEmpty() && error == null) {
+                    Text("No evaluation results yet. Mark examples as Present or Not present in the image editor.")
+                }
+                if (!results.isNullOrEmpty()) {
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(results, key = { it.concept }) { result ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(result.concept, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Validation: +${result.validationPositive} / -${result.validationNegative}   ·   Test: +${result.testPositive} / -${result.testNegative}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (result.f1 != null && result.precision != null && result.recall != null) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Precision ${(result.precision * 100f).toInt()}%")
+                                            Text("Recall ${(result.recall * 100f).toInt()}%")
+                                            Text("F1 ${(result.f1 * 100f).toInt()}%", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text(
+                                            "TP ${result.truePositive} · FP ${result.falsePositive} · FN ${result.falseNegative} · TN ${result.trueNegative} · Threshold ${String.format("%.3f", result.threshold)}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    } else {
+                                        Text(result.message ?: "Not enough annotated examples.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (loading) "Evaluating…" else "Run evaluation")
+                }
+            }
+        }
+    }
 }
