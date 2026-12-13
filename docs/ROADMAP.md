@@ -7,7 +7,7 @@
 - [x] Select native Kotlin/Compose application structure.
 - [x] Set minimum API 26, compile/target SDK 36 and Java 17.
 - [x] Add Gradle version catalog and Android build configuration.
-- [ ] Verify the first build in CI and Android Studio.
+- [x] Verify debug and signed release compilation in CI (artifact publication remains subject to GitHub storage quota).
 
 ## Milestone 1 — Android dataset manager
 - [x] Create native Android project in Kotlin.
@@ -19,11 +19,12 @@
 - [x] Support multiple manual labels per image.
 - [x] Record manual label provenance and confirmation status.
 - [x] Browse imported images and edit their labels.
-- [ ] Add robust format/decoder validation and import diagnostics.
-- [ ] Generate cached thumbnails without modifying originals.
-- [ ] Handle missing/revoked source URIs and re-linking.
+- [x] Add MIME/dimension validation, duplicate detection and per-file import diagnostics.
+- [x] Generate cached thumbnails without modifying originals.
+- [x] Handle missing/revoked source URIs and re-linking with SHA-256 verification.
 - [ ] Add label aliases, search and filtering.
-- [ ] Add named datasets and train/validation/test split management.
+- [x] Show dataset statistics, per-concept counts and basic class-imbalance warnings.
+- [x] Add persistent per-image train/validation/test split management.
 - [ ] Add database migration tests and a user-controlled backup/export path.
 
 **Exit criteria:** A user can import a collection from Android storage, label images with reusable individual concepts, close/reopen the app, and retrieve the same dataset without losing originals or label provenance.
