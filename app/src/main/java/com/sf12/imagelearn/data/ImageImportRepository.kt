@@ -77,7 +77,7 @@ class ImageImportRepository(private val context: Context, private val dao: Image
             val stored = dao.findImageById(imageId) ?: return@withContext false
             if (!candidateHash.equals(stored.sha256, ignoreCase = true)) return@withContext false
             dao.updateContentUri(imageId, uri.toString())
-            thumbnails.create(imageId, uri)
+            thumbnails.create(imageId, uri, replaceExisting = true)
             true
         } catch (_: Exception) {
             false
