@@ -25,7 +25,7 @@
 - [ ] Add label aliases, search and filtering.
 - [x] Show dataset statistics, per-concept counts and basic class-imbalance warnings.
 - [x] Add persistent per-image train/validation/test split management.
-- [ ] Add database migration tests.
+- [ ] Add database migration tests and automated round-trip tests for the dataset archive format.
 - [x] Add user-controlled, verified dataset ZIP backup/export.
 
 **Exit criteria:** A user can import a collection from Android storage, label images with reusable individual concepts, close/reopen the app, and retrieve the same dataset without losing originals or label provenance.
