@@ -58,6 +58,7 @@ private fun ImageLearnApp() {
     var relinkTargetId by remember { mutableStateOf<String?>(null) }
     var showStatistics by remember { mutableStateOf(false) }
     var recognitionUri by remember { mutableStateOf<Uri?>(null) }
+    var showDatasetImagePicker by remember { mutableStateOf(false) }
     var recognitionResults by remember { mutableStateOf<List<ConceptMatch>>(emptyList()) }
     var recognitionLoading by remember { mutableStateOf(false) }
     var recognitionError by remember { mutableStateOf<String?>(null) }
@@ -149,7 +150,7 @@ private fun ImageLearnApp() {
             }
         ) { padding ->
             Column(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Card(
@@ -202,9 +203,9 @@ private fun ImageLearnApp() {
                             )
                         }
                         OutlinedButton(
-                            onClick = { recognitionPicker.launch(arrayOf("image/*")) },
+                            onClick = { showDatasetImagePicker = true },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Compare one image with concepts") }
+                        ) { Text("Choose dataset image to compare") }
                     }
                 }
 
@@ -278,7 +279,7 @@ private fun ImageLearnApp() {
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
+                    LazyColumn(Modifier.heightIn(min = 160.dp, max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
                         items(images, key = { it.image.id }) { item ->
                             ImageRow(
                                 item = item,
@@ -296,6 +297,35 @@ private fun ImageLearnApp() {
                 }
             }
         }
+    }
+
+    if (showDatasetImagePicker) {
+        DatasetImagePickerDialog(
+            images = images,
+            onDismiss = { showDatasetImagePicker = false },
+            onSelect = { item ->
+                showDatasetImagePicker = false
+                val uri = Uri.parse(item.image.contentUri)
+                recognitionUri = uri
+                recognitionResults = emptyList()
+                recognitionError = null
+                recognitionLoading = true
+                scope.launch {
+                    try {
+                        if (concepts.isEmpty()) {
+                            recognitionError = "Create concepts first, then compare this image against them."
+                        } else {
+                            recognitionResults = recogniser.recognise(uri, concepts.map { it.name })
+                            if (recognitionResults.isEmpty()) recognitionError = "No concept matches were returned."
+                        }
+                    } catch (error: Exception) {
+                        recognitionError = error.message ?: "The image could not be analysed."
+                    } finally {
+                        recognitionLoading = false
+                    }
+                }
+            }
+        )
     }
 
     if (recognitionUri != null) {
@@ -411,6 +441,75 @@ private fun SplitCount(label: String, count: Int) {
         Text(count.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+
+@Composable
+private fun DatasetImagePickerDialog(
+    images: List<ImageAssetWithLabels>,
+    onDismiss: () -> Unit,
+    onSelect: (ImageAssetWithLabels) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(images, query) {
+        if (query.isBlank()) images
+        else images.filter { it.image.displayName.contains(query.trim(), ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose an image from your dataset") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Find image by filename") }
+                )
+                if (images.isEmpty()) {
+                    Text("Your dataset is empty. Import images first.")
+                } else if (filtered.isEmpty()) {
+                    Text("No dataset images match that filename.")
+                } else {
+                    Text("${filtered.size} image(s)", style = MaterialTheme.typography.labelSmall)
+                    LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(filtered, key = { it.image.id }) { item ->
+                            val context = LocalContext.current
+                            val preview = remember(item.image.id, item.image.contentUri) {
+                                File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
+                                    .takeIf { it.isFile && it.length() > 0L }
+                                    ?: Uri.parse(item.image.contentUri)
+                            }
+                            Card(onClick = { onSelect(item) }) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = preview,
+                                        contentDescription = item.image.displayName,
+                                        modifier = Modifier.size(56.dp),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.image.displayName, fontWeight = FontWeight.Medium, maxLines = 2)
+                                        Text(item.labels.joinToString(" · ") { it.name }.ifBlank { "No concepts assigned" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2)
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = "Select image")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
