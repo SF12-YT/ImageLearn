@@ -46,6 +46,20 @@ private fun ImageLearnApp() {
     var showNewConcept by remember { mutableStateOf(false) }
     var conceptName by remember { mutableStateOf("") }
     var selectedImage by remember { mutableStateOf<ImageAssetWithLabels?>(null) }
+    var relinkTargetId by remember { mutableStateOf<String?>(null) }
+
+    val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val imageId = relinkTargetId
+        relinkTargetId = null
+        if (uri != null && imageId != null) {
+            status = "Verifying selected image…"
+            scope.launch {
+                val relinked = importer.relinkImage(imageId, uri)
+                status = if (relinked) "Original image successfully reconnected."
+                else "Relinking failed: the file could not be read or its SHA-256 did not match."
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected: List<Uri> ->
         if (selected.isNotEmpty()) {
@@ -75,7 +89,7 @@ private fun ImageLearnApp() {
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(images, key = { it.image.id }) { item ->
-                            ImageRow(item) { selectedImage = item }
+                            ImageRow(item, onClick = { selectedImage = item }, onRelink = { relinkTargetId = item.image.id; relinkPicker.launch(arrayOf("image/*")) })
                         }
                     }
                 }
@@ -136,7 +150,7 @@ private fun ImageLearnApp() {
 }
 
 @Composable
-private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit) {
+private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit) {
     val context = LocalContext.current
     val preview = remember(item.image.id) {
         File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
@@ -166,6 +180,7 @@ private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text("Tap to edit labels", style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Reconnect original image") }
             }
         }
     }
