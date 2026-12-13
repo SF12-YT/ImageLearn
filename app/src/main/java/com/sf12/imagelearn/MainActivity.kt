@@ -487,7 +487,7 @@ private fun ImageRow(
             .takeIf { it.isFile && it.length() > 0L }
             ?: Uri.parse(item.image.contentUri)
     }
-    Card(onClick = onClick, shape = RoundedCornerShape(16.dp)) {
+    Card(onClick = { if (selectionMode) onSelectionChange(!selected) else onClick() }, shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (selectionMode) Checkbox(checked = selected, onCheckedChange = onSelectionChange)
             AsyncImage(model = preview, contentDescription = item.image.displayName, modifier = Modifier.size(92.dp), contentScale = ContentScale.Crop)
