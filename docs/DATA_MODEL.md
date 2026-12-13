@@ -1,6 +1,6 @@
 # ImageLearn — Data Model
 
-This document describes the logical model and its initial Room implementation.
+This document describes the logical model and the current Room implementation (schema version 2).
 
 ## Implemented Room entities
 
@@ -11,6 +11,7 @@ One record per unique imported image.
 - sha256: unique content hash used for duplicate detection.
 - displayName, mimeType, width, height, sizeBytes.
 - importedAt: Unix epoch milliseconds.
+- datasetSplit: TRAIN, VALIDATION or TEST; persisted per image.
 
 The original is not copied or modified. Access depends on the persisted URI grant and continued availability from its provider.
 
@@ -31,6 +32,10 @@ Many-to-many relationship between images and concepts.
 
 Foreign keys cascade when an image or concept is deleted. One image can have any number of independent concept labels.
 
+## Dataset split behaviour
+
+New imports receive a deterministic split derived from the first eight hexadecimal characters of their SHA-256 hash: 80% TRAIN, 10% VALIDATION and 10% TEST by bucket. Users can change an individual image's split in the dataset list. The assignment survives restarts and the v1-to-v2 migration places existing records in TRAIN. Exact duplicate content is rejected during import, preventing the same file from entering multiple splits.
+
 ## Planned entities
 
 - concept_aliases: alternative terms and locale.
@@ -48,5 +53,5 @@ Foreign keys cascade when an image or concept is deleted. One image can have any
 4. Test data must never enter training or threshold tuning.
 5. Every embedding is associated with the exact encoder and preprocessing version that produced it.
 6. Original images are not overwritten by thumbnails, normalised inputs or model outputs.
-7. Identical image content must not be assigned across different dataset splits.
+7. Identical image content must not be assigned across different dataset splits; exact duplicate imports are rejected.
 8. Database schema changes require explicit Room migrations once user data exists.
