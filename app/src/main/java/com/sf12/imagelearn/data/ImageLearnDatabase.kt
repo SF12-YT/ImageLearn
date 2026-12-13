@@ -70,6 +70,22 @@ data class ImageEmbeddingMetadata(
     val modelRevision: String
 )
 
+@Entity(
+    tableName = "concept_feedback",
+    primaryKeys = ["imageId", "conceptId"],
+    foreignKeys = [
+        ForeignKey(entity = ImageAsset::class, parentColumns = ["id"], childColumns = ["imageId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Concept::class, parentColumns = ["id"], childColumns = ["conceptId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("conceptId")]
+)
+data class ConceptFeedback(
+    val imageId: String,
+    val conceptId: String,
+    val isPositive: Boolean,
+    val createdAt: Long
+)
+
 @Dao
 interface ImageLearnDao {
     @Transaction
@@ -85,6 +101,24 @@ interface ImageLearnDao {
 
     @Query("SELECT * FROM concepts ORDER BY name COLLATE NOCASE")
     suspend fun getAllConcepts(): List<Concept>
+
+    @Query("SELECT * FROM concept_feedback WHERE imageId = :imageId")
+    suspend fun getConceptFeedbackForImage(imageId: String): List<ConceptFeedback>
+
+    @Query("SELECT * FROM concept_feedback")
+    suspend fun getAllConceptFeedback(): List<ConceptFeedback>
+
+    @Query("DELETE FROM concept_feedback WHERE imageId = :imageId")
+    suspend fun clearConceptFeedbackForImage(imageId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertConceptFeedback(feedback: List<ConceptFeedback>)
+
+    @Transaction
+    suspend fun replaceConceptFeedback(imageId: String, feedback: List<ConceptFeedback>) {
+        clearConceptFeedbackForImage(imageId)
+        if (feedback.isNotEmpty()) insertConceptFeedback(feedback)
+    }
 
     @Query("SELECT * FROM image_concepts ORDER BY imageId, conceptId")
     suspend fun getAllImageConceptRefs(): List<ImageConceptCrossRef>
@@ -154,7 +188,7 @@ interface ImageLearnDao {
     }
 }
 
-@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class, ImageEmbedding::class], version = 3, exportSchema = true)
+@Database(entities = [ImageAsset::class, Concept::class, ImageConceptCrossRef::class, ImageEmbedding::class, ConceptFeedback::class], version = 4, exportSchema = true)
 abstract class ImageLearnDatabase : RoomDatabase() {
     abstract fun dao(): ImageLearnDao
 
@@ -171,13 +205,20 @@ abstract class ImageLearnDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS concept_feedback (imageId TEXT NOT NULL, conceptId TEXT NOT NULL, isPositive INTEGER NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(imageId, conceptId), FOREIGN KEY(imageId) REFERENCES image_assets(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(conceptId) REFERENCES concepts(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_concept_feedback_conceptId ON concept_feedback(conceptId)")
+            }
+        }
+
         @Volatile private var instance: ImageLearnDatabase? = null
         fun get(context: Context): ImageLearnDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 ImageLearnDatabase::class.java,
                 "imagelearn.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }
