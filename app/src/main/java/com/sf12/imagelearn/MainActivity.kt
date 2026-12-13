@@ -500,7 +500,7 @@ private fun DatasetImagePickerDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2)
                                     }
-                                    Icon(Icons.AutoMirrored.Filled.ChevronRight, contentDescription = "Select image")
+                                    Text("Select", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
