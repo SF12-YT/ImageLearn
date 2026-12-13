@@ -24,8 +24,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.sf12.imagelearn.data.*
-import com.sf12.imagelearn.recognition.ImageRecognitionRepository
-import com.sf12.imagelearn.recognition.RecognitionSuggestion
+import com.sf12.imagelearn.recognition.ConceptRecognitionRepository
+import com.sf12.imagelearn.recognition.ConceptMatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,7 +46,7 @@ private fun ImageLearnApp() {
     val dao = remember { ImageLearnDatabase.get(context).dao() }
     val importer = remember { ImageImportRepository(context, dao) }
     val exporter = remember { DatasetExportRepository(context, dao) }
-    val recogniser = remember { ImageRecognitionRepository(context) }
+    val recogniser = remember { ConceptRecognitionRepository(context) }
     val images by dao.observeImages().collectAsState(initial = emptyList())
     val concepts by dao.observeConcepts().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -58,7 +58,7 @@ private fun ImageLearnApp() {
     var relinkTargetId by remember { mutableStateOf<String?>(null) }
     var showStatistics by remember { mutableStateOf(false) }
     var recognitionUri by remember { mutableStateOf<Uri?>(null) }
-    var recognitionResults by remember { mutableStateOf<List<RecognitionSuggestion>>(emptyList()) }
+    var recognitionResults by remember { mutableStateOf<List<ConceptMatch>>(emptyList()) }
     var recognitionLoading by remember { mutableStateOf(false) }
     var recognitionError by remember { mutableStateOf<String?>(null) }
 
@@ -112,8 +112,12 @@ private fun ImageLearnApp() {
                     } catch (_: Exception) {
                         // The current read grant is sufficient for this recognition session.
                     }
-                    recognitionResults = recogniser.recognise(uri)
-                    if (recognitionResults.isEmpty()) recognitionError = "The model did not return any labels for this image."
+                    if (concepts.isEmpty()) {
+                        recognitionError = "Create concepts first, then compare this image against them."
+                    } else {
+                        recognitionResults = recogniser.recognise(uri, concepts.map { it.name })
+                        if (recognitionResults.isEmpty()) recognitionError = "No concept matches were returned."
+                    }
                 } catch (error: Exception) {
                     recognitionError = error.message ?: "The image could not be analysed."
                 } finally {
@@ -146,16 +150,16 @@ private fun ImageLearnApp() {
                     shape = RoundedCornerShape(22.dp)
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Explore what an image contains", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("Compare an image with your concepts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text(
-                            "Try the built-in vision model on a single picture. It returns ranked labels without changing your dataset.",
+                            "Compare a picture against concepts you have created. Results are suggestions only and never change your dataset.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Button(
                             onClick = { recognitionPicker.launch(arrayOf("image/*")) },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Choose image to recognise") }
+                        ) { Text("Compare image with concepts") }
                     }
                 }
 
@@ -283,7 +287,7 @@ private fun SplitCount(label: String, count: Int) {
 @Composable
 private fun RecognitionDialog(
     uri: Uri,
-    results: List<RecognitionSuggestion>,
+    results: List<ConceptMatch>,
     loading: Boolean,
     error: String?,
     onDismiss: () -> Unit,
@@ -294,8 +298,8 @@ private fun RecognitionDialog(
             Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Recognition results", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("General-purpose on-device model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Concept matches", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("MobileCLIP2 · your saved concepts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = onDismiss) { Text("Close") }
                 }
@@ -311,16 +315,16 @@ private fun RecognitionDialog(
                 } else if (error != null) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    Text("${results.size} suggested labels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${results.size} ranked concept matches", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(results, key = { it.label }) { suggestion ->
+                        items(results, key = { it.concept }) { suggestion ->
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text(suggestion.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                    Text("${(suggestion.confidence * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text(suggestion.concept, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    Text(String.format(java.util.Locale.US, "%.3f", suggestion.similarity), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                                 LinearProgressIndicator(
-                                    progress = { suggestion.confidence },
+                                    progress = { ((suggestion.similarity + 1f) / 2f).coerceIn(0f, 1f) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -328,7 +332,7 @@ private fun RecognitionDialog(
                     }
                 }
                 Text(
-                    "Scores are model confidence signals, not guaranteed probabilities. These suggestions are not saved as dataset labels.",
+                    "Similarity scores rank your existing concepts; they are not probabilities. Nothing is saved or labelled automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
