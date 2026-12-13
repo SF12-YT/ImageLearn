@@ -39,10 +39,7 @@ class DatasetExportRepository(
                     .replace(Regex("[^A-Za-z0-9._-]"), "_")
                     .take(100)
                     .ifBlank { "image" }
-                val extension = safeName.substringAfterLast('.', "")
-                    .takeIf { it.matches(Regex("[A-Za-z0-9]{1,10}")) }
-                val filename = if (extension == null) safeName else safeName
-                val archivePath = "images/${image.id}_$filename"
+                val archivePath = "images/${image.id}_$safeName"
                 val digest = MessageDigest.getInstance("SHA-256")
                 val source = context.contentResolver.openInputStream(Uri.parse(image.contentUri))
                     ?: throw IllegalStateException("Original image is unavailable: ${image.displayName}")
