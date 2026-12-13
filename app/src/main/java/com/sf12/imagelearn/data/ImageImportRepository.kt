@@ -22,25 +22,31 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                 try {
                     context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 } catch (_: SecurityException) {
-                    // Some document providers grant temporary access only.
+                    // A provider may grant temporary access only.
                 }
-                val nameAndSize = readMetadata(uri)
+                val mimeType = context.contentResolver.getType(uri) ?: "image/*"
+                require(mimeType.startsWith("image/")) { "Selected file is not an image" }
+                val bounds = readBounds(uri)
+                require(bounds.first != null && bounds.second != null) { "Image format could not be decoded" }
+                require(bounds.first.toLong() * bounds.second.toLong() <= MAX_PIXEL_COUNT) {
+                    "Image dimensions exceed the import safety limit"
+                }
+                val metadata = readMetadata(uri)
                 val hash = sha256(uri)
                 if (dao.findImageByHash(hash) != null) {
                     duplicates++
                     continue
                 }
-                val bounds = readBounds(uri)
                 dao.insertImage(
                     ImageAsset(
                         id = UUID.randomUUID().toString(),
                         contentUri = uri.toString(),
                         sha256 = hash,
-                        displayName = nameAndSize.first,
-                        mimeType = context.contentResolver.getType(uri) ?: "image/*",
+                        displayName = metadata.first,
+                        mimeType = mimeType,
                         width = bounds.first,
                         height = bounds.second,
-                        sizeBytes = nameAndSize.second,
+                        sizeBytes = metadata.second,
                         importedAt = System.currentTimeMillis()
                     )
                 )
@@ -84,5 +90,9 @@ class ImageImportRepository(private val context: Context, private val dao: Image
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         return options.outWidth.takeIf { it > 0 } to options.outHeight.takeIf { it > 0 }
+    }
+
+    private companion object {
+        const val MAX_PIXEL_COUNT = 150_000_000L
     }
 }
