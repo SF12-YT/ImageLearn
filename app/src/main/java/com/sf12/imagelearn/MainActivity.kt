@@ -1,0 +1,197 @@
+package com.sf12.imagelearn
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.sf12.imagelearn.data.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { ImageLearnApp() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ImageLearnApp() {
+    val context = LocalContext.current
+    val dao = remember { ImageLearnDatabase.get(context).dao() }
+    val importer = remember { ImageImportRepository(context, dao) }
+    val images by dao.observeImages().collectAsState(initial = emptyList())
+    val concepts by dao.observeConcepts().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("Import images to begin building your dataset.") }
+    var showNewConcept by remember { mutableStateOf(false) }
+    var conceptName by remember { mutableStateOf("") }
+    var selectedImage by remember { mutableStateOf<ImageAssetWithLabels?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected: List<Uri> ->
+        if (selected.isNotEmpty()) {
+            status = "Importing " + selected.size + " image(s)…"
+            scope.launch {
+                val result = importer.importUris(selected)
+                status = "Imported " + result.imported + " · duplicates " + result.duplicates + " · failed " + result.failed
+            }
+        }
+    }
+
+    MaterialTheme {
+        Scaffold(topBar = { TopAppBar(title = { Text("ImageLearn") }) }) { padding ->
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { picker.launch(arrayOf("image/*")) }) { Text("Import images") }
+                    OutlinedButton(onClick = { showNewConcept = true }) { Text("New concept") }
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall)
+                Text(images.size.toString() + " images · " + concepts.size + " concepts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (images.isEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    Text("Your dataset is empty. Import a few images to get started.")
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(images, key = { it.image.id }) { item ->
+                            ImageRow(item) { selectedImage = item }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewConcept) {
+        AlertDialog(
+            onDismissRequest = { showNewConcept = false },
+            title = { Text("Create concept") },
+            text = {
+                OutlinedTextField(
+                    value = conceptName,
+                    onValueChange = { conceptName = it },
+                    label = { Text("Concept name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val name = conceptName.trim()
+                    if (name.isNotEmpty()) scope.launch {
+                        withContext(Dispatchers.IO) {
+                            if (concepts.none { it.name.equals(name, ignoreCase = true) }) {
+                                dao.insertConcept(Concept(UUID.randomUUID().toString(), name, System.currentTimeMillis()))
+                            }
+                        }
+                        status = "Concept saved: " + name
+                        conceptName = ""
+                        showNewConcept = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { OutlinedButton(onClick = { showNewConcept = false }) { Text("Cancel") } }
+        )
+    }
+
+    selectedImage?.let { image ->
+        LabelEditor(
+            image = image,
+            concepts = concepts,
+            onDismiss = { selectedImage = null },
+            onSave = { ids ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        val now = System.currentTimeMillis()
+                        dao.replaceLabels(image.image.id, ids.map { id ->
+                            ImageConceptCrossRef(image.image.id, id, "MANUAL", "CONFIRMED", now)
+                        })
+                    }
+                    selectedImage = null
+                    status = "Labels updated."
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = Uri.parse(item.image.contentUri),
+                contentDescription = item.image.displayName,
+                modifier = Modifier.size(92.dp),
+                contentScale = ContentScale.Crop
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.image.displayName, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                val dimensions = if (item.image.width != null && item.image.height != null) {
+                    item.image.width.toString() + " × " + item.image.height
+                } else item.image.mimeType
+                Text(dimensions, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (item.labels.isEmpty()) "No concepts assigned" else item.labels.joinToString(" · ") { it.name },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text("Tap to edit labels", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabelEditor(
+    image: ImageAssetWithLabels,
+    concepts: List<Concept>,
+    onDismiss: () -> Unit,
+    onSave: (Set<String>) -> Unit
+) {
+    val selected = remember(image.image.id) { mutableStateOf(image.labels.map { it.id }.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Concepts for " + image.image.displayName) },
+        text = {
+            if (concepts.isEmpty()) Text("Create concepts first, then assign them to images.")
+            else LazyColumn {
+                items(concepts, key = { it.id }) { concept ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = concept.id in selected.value,
+                            onCheckedChange = { checked ->
+                                selected.value = if (checked) selected.value + concept.id else selected.value - concept.id
+                            }
+                        )
+                        Text(concept.name)
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { onSave(selected.value) }) { Text("Save labels") } },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
