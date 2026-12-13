@@ -39,6 +39,7 @@ private fun ImageLearnApp() {
     val context = LocalContext.current
     val dao = remember { ImageLearnDatabase.get(context).dao() }
     val importer = remember { ImageImportRepository(context, dao) }
+    val exporter = remember { DatasetExportRepository(context, dao) }
     val images by dao.observeImages().collectAsState(initial = emptyList())
     val concepts by dao.observeConcepts().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -58,6 +59,20 @@ private fun ImageLearnApp() {
                 val relinked = importer.relinkImage(imageId, uri)
                 status = if (relinked) "Original image successfully reconnected."
                 else "Relinking failed: the file could not be read or its SHA-256 did not match."
+            }
+        }
+    }
+
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { destination: Uri? ->
+        if (destination != null) {
+            status = "Exporting dataset and verifying original images…"
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) { exporter.export(destination) }
+                    status = "Exported ${result.imageCount} images, ${result.conceptCount} concepts and ${result.labelCount} labels."
+                } catch (error: Exception) {
+                    status = "Export failed: ${error.message ?: "could not create dataset archive"}"
+                }
             }
         }
     }
@@ -83,6 +98,7 @@ private fun ImageLearnApp() {
                     OutlinedButton(onClick = { showNewConcept = true }) { Text("New concept") }
                     OutlinedButton(onClick = { showStatistics = true }) { Text("Statistics") }
                 }
+                OutlinedButton(onClick = { exportPicker.launch("ImageLearn-dataset.zip") }) { Text("Export dataset backup (.zip)") }
                 Text(status, style = MaterialTheme.typography.bodySmall)
                 Text(images.size.toString() + " images · " + concepts.size + " concepts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 val trainCount = images.count { it.image.datasetSplit == "TRAIN" }
