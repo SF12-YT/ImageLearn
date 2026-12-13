@@ -18,9 +18,9 @@ class ThumbnailStore(private val context: Context) {
 
     fun thumbnailFile(imageId: String): File = File(directory, "$imageId.jpg")
 
-    suspend fun create(imageId: String, source: Uri): Boolean = withContext(Dispatchers.IO) {
+    suspend fun create(imageId: String, source: Uri, replaceExisting: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val target = thumbnailFile(imageId)
-        if (target.isFile && target.length() > 0L) return@withContext true
+        if (!replaceExisting && target.isFile && target.length() > 0L) return@withContext true
 
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
