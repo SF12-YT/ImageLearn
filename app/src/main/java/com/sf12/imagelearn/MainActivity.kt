@@ -156,7 +156,7 @@ private fun ImageLearnApp() {
 @Composable
 private fun ImageRow(item: ImageAssetWithLabels, onClick: () -> Unit, onRelink: () -> Unit, onSplitChange: (String) -> Unit) {
     val context = LocalContext.current
-    val preview = remember(item.image.id) {
+    val preview = remember(item.image.id, item.image.contentUri) {
         File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
             .takeIf { it.isFile && it.length() > 0L }
             ?: Uri.parse(item.image.contentUri)
