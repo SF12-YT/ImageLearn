@@ -51,7 +51,8 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                         width = width,
                         height = height,
                         sizeBytes = metadata.second,
-                        importedAt = System.currentTimeMillis()
+                        importedAt = System.currentTimeMillis(),
+                        datasetSplit = splitForHash(hash)
                     )
                 )
                 // A preview is optional: keep the original import even if thumbnail decoding fails.
@@ -81,6 +82,15 @@ class ImageImportRepository(private val context: Context, private val dao: Image
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun splitForHash(hash: String): String {
+        val bucket = hash.take(8).toLong(16) % 100
+        return when {
+            bucket < 80 -> "TRAIN"
+            bucket < 90 -> "VALIDATION"
+            else -> "TEST"
         }
     }
 
