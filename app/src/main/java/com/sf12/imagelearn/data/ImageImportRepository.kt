@@ -12,7 +12,8 @@ import java.util.UUID
 
 data class ImportResult(val imported: Int, val duplicates: Int, val failed: Int)
 
-class ImageImportRepository(private val context: Context, private val dao: ImageLearnDao) {\n    private val thumbnails = ThumbnailStore(context)
+class ImageImportRepository(private val context: Context, private val dao: ImageLearnDao) {
+    private val thumbnails = ThumbnailStore(context)
     suspend fun importUris(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
         var imported = 0
         var duplicates = 0
@@ -52,7 +53,9 @@ class ImageImportRepository(private val context: Context, private val dao: Image
                         importedAt = System.currentTimeMillis()
                     )
                 )
-                // A preview is optional: keep the original import even if thumbnail decoding fails.\n                thumbnails.create(imageId, uri)\n                imported++
+                // A preview is optional: keep the original import even if thumbnail decoding fails.
+                thumbnails.create(imageId, uri)
+                imported++
             } catch (_: Exception) {
                 failed++
             }
