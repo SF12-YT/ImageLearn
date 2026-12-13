@@ -145,7 +145,10 @@ class ConceptRecognitionRepository(context: Context) {
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        decode(bounds) ?: return null
+        // BitmapFactory intentionally returns null during an inJustDecodeBounds pass.
+        // The dimensions are the result; treating the null bitmap as a decode failure
+        // rejects every valid image before the real bitmap decode can run.
+        decode(bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
