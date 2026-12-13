@@ -315,7 +315,9 @@ private fun ImageLearnApp() {
                         if (concepts.isEmpty()) {
                             recognitionError = "Create concepts first, then compare this image against them."
                         } else {
-                            recognitionResults = recogniser.recognise(uri, concepts.map { it.name })
+                            val cachedPreview = File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
+                            val fallbackUri = cachedPreview.takeIf { it.isFile && it.length() > 0L }?.let { Uri.fromFile(it) }
+                            recognitionResults = recogniser.recognise(uri, concepts.map { it.name }, fallbackUri)
                             if (recognitionResults.isEmpty()) recognitionError = "No concept matches were returned."
                         }
                     } catch (error: Exception) {
