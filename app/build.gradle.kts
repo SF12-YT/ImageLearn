@@ -5,7 +5,7 @@ plugins {
 }
 android {
     namespace = "com.sf12.imagelearn"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.sf12.imagelearn"
         minSdk = 26
