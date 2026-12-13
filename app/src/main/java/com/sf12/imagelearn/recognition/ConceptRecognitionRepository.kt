@@ -113,12 +113,17 @@ class ConceptRecognitionRepository(context: Context) {
         }.sortedByDescending { it.similarityPercent }
     }
 
-    suspend fun recognise(uri: Uri, concepts: List<String>): List<ConceptMatch> = withContext(Dispatchers.IO) {
+    suspend fun recognise(uri: Uri, concepts: List<String>, fallbackUri: Uri? = null): List<ConceptMatch> = withContext(Dispatchers.IO) {
         val names = concepts.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
         require(names.isNotEmpty()) { "Create at least one concept before recognition." }
         ensureModelFiles()
-        val bitmap = decodeBitmap(uri)
-            ?: error("The selected image could not be opened.")
+        val bitmap = try {
+            decodeBitmap(uri)
+        } catch (_: Exception) {
+            null
+        } ?: fallbackUri?.let { fallback ->
+            try { decodeBitmap(fallback) } catch (_: Exception) { null }
+        } ?: error("The selected image and its cached preview could not be opened.")
         try {
             val imageVector = encodeImage(bitmap)
             val vectors = encodeTexts(names)
