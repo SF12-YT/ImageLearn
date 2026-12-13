@@ -316,12 +316,22 @@ private fun ImageLearnApp() {
                 recognitionLoading = true
                 scope.launch {
                     try {
+                        // Always analyse the app-private preview for dataset selections.
+                        // The original document URI may no longer have a provider grant.
+                        val thumbnailStore = ThumbnailStore(context)
+                        val cachedPreview = thumbnailStore.thumbnailFile(item.image.id)
+                        if (!cachedPreview.isFile || cachedPreview.length() <= 0L) {
+                            thumbnailStore.create(item.image.id, uri, replaceExisting = true)
+                        }
+                        check(cachedPreview.isFile && cachedPreview.length() > 0L) {
+                            "This image has no readable cached preview. Reconnect the original image, then try again."
+                        }
+                        val previewUri = Uri.fromFile(cachedPreview)
+                        recognitionUri = previewUri
                         if (concepts.isEmpty()) {
                             recognitionError = "Create concepts first, then compare this image against them."
                         } else {
-                            val cachedPreview = File(context.filesDir, "imagelearn/thumbnails/${item.image.id}.jpg")
-                            val fallbackUri = cachedPreview.takeIf { it.isFile && it.length() > 0L }?.let { Uri.fromFile(it) }
-                            recognitionResults = recogniser.recognise(uri, concepts.map { it.name }, fallbackUri)
+                            recognitionResults = recogniser.recognise(previewUri, concepts.map { it.name })
                             if (recognitionResults.isEmpty()) recognitionError = "No concept matches were returned."
                         }
                     } catch (error: Exception) {
