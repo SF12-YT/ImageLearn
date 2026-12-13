@@ -66,6 +66,9 @@ interface ImageLearnDao {
     @Insert
     suspend fun insertImage(image: ImageAsset)
 
+    @Query("UPDATE image_assets SET contentUri = :contentUri WHERE id = :imageId")
+    suspend fun updateContentUri(imageId: String, contentUri: String)
+
     @Insert
     suspend fun insertConcept(concept: Concept)
 
